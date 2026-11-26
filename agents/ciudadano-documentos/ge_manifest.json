@@ -10,7 +10,7 @@
     "assistant_id": "default_assistant"
   },
   "agent_engine": {
-    "reasoning_engine_resource": "projects/cabral-adk-ciudadano/locations/us-central1/reasoningEngines/0000000000000000000"
+    "reasoning_engine_resource": "projects/427709713022/locations/us-central1/reasoningEngines/1948074295041196032"
   },
   "tool_authorizations": []
 }
