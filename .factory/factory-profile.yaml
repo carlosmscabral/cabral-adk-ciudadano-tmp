@@ -1,0 +1,197 @@
+schema_version: '1'
+slug: cabral-adk-ciudadano-tmp
+pack: adk
+pack_version: 0.5.0
+track: complete
+existing_hub: false
+mode: sandbox-direct
+deploy_target: agent-engine
+diversity_profile: cross-model
+autonomy: standard
+git_flow:
+  base_branch: main
+  branch_pattern: feat/<issue>-<slug>
+  commit_convention: conventional-commits
+  ci_platform: github-actions
+  workflows:
+  - .github/workflows/adk-verdict-gate.yml
+  pr_template: null
+  has_codeowners: false
+commands:
+  build: python3 -m compileall -q app tests
+  lint: python3 -m py_compile app/agent.py app/fast_api_app.py
+  test: pytest -q
+  e2e: python3 /opt/adk-factory/ge_export.py validate --manifest ge_manifest.json
+detected_binaries:
+- adk
+- agents-cli
+- pytest
+- python
+missing_binaries: []
+heavy_test_binaries: []
+ai_files_detected:
+- AGENTS.md
+- CLAUDE.md
+- GEMINI.md
+absorbed_conventions:
+- Keep every ADK agent modular under agents/<slug>/ following native google-agents-cli
+  adk_python layout (app/agent.py <= 250 lines, non-root USER appuser Dockerfile running
+  uvicorn app.fast_api_app:app).
+- Target Vertex AI Agent Engine (export_mode=agent_engine) as the default runtime
+  and Gemini Enterprise registration path for every new ADK agent.
+- Use deterministic mocked tools when no live external backend exists; never invent
+  factual fees, timelines, or status codes outside tool responses.
+- Keep zero real PII and zero static credentials in code, logs, fixtures, or evals.
+knowledge_sources:
+- README.md
+- knowledge-plane/INDEX.md
+roster:
+  enabled_roles:
+  - coordinator
+  - eng-manager
+  - architect
+  - developer
+  - code-reviewer
+  - security-auditor
+  - kaizen-analyst
+  - test-engineer
+  - qa-tester
+  - adk-deployer
+  - adk-eval-tester
+  - investigator
+  - doc-writer
+  - researcher
+  - release-notes
+  disabled_roles:
+  - role: web-builder
+    reason: No frontend UI framework in this ADK agent monorepo.
+  max_wip: 3
+  reviewer_replicas: 1
+modernization_gaps:
+- id: GAP-CODEOWNERS
+  title: Add CODEOWNERS for protected paths and evals/
+  severity: low
+  effort: S
+  status: open
+  benefit: Enforces explicit human reviewers on sensitive directories.
+kaizen_enabled: true
+kaizen_schedule_cron: 0 17 * * 5
+kaizen_time_zone: America/Sao_Paulo
+mission: Build, verify, and deploy multiple modular Google ADK Python agents in a
+  multi-agent monorepo (agents/<slug>/), targeting Vertex AI Agent Engine by default
+  and exposing each agent to Gemini Enterprise via validated ge_manifest.json bundles.
+non_goals:
+- Do not integrate with live government APIs, real payment gateways, or document OCR/storage
+  backends during mocked-tool waves.
+- Do not bypass evals/, security-auditor, or Dockerfile non-root checks.
+- Do not store real citizen PII or static GCP JSON keys in the repository or runtime
+  logs.
+requirements:
+- id: REQ-001
+  summary: Multi-agent ADK monorepo layout under agents/<slug>/
+  acceptance_criteria:
+  - Each ADK agent lives under agents/<slug>/ with native google-agents-cli ADR-014
+    layout (app/, Dockerfile with USER appuser, pyproject.toml, ge_manifest.json with
+    export_mode=agent_engine, tests/, evals/).
+  - Root pytest and validation checks verify both the root scaffold and every agents/<slug>/
+    directory.
+- id: REQ-002
+  summary: Spanish citizen document issuance ADK agent (mocked tools)
+  acceptance_criteria:
+  - agents/ciudadano-documentos/ implements an ADK agent 100% in Spanish covering
+    DNI/Cedula, Pasaporte, Acta de Nacimiento, and Licencia de Conducir.
+  - Deterministic mocked tools cover requirements/fees/timelines lookup, appointment
+    slot check and booking with mock confirmation code, and procedure status lookup
+    by synthetic TRM-XXXX ID.
+  - Unit tests and synthetic ADK evals pass offline with zero real PII.
+- id: REQ-003
+  summary: Vertex AI Agent Engine deployment and Gemini Enterprise export/registration
+  acceptance_criteria:
+  - agents/ciudadano-documentos/ge_manifest.json uses export_mode=agent_engine targeting
+    project cabral-adk-ciudadano and GE app_id adk-factory-ge-app, passing ge_export.py
+    validate and export.
+  - adk-deployer deploys the agent to Vertex AI Agent Engine in cabral-adk-ciudadano
+    (us-central1) and adk-eval-tester verifies live queries.
+  - adk-deployer registers the deployed Agent Engine into the live Gemini Enterprise
+    app adk-factory-ge-app via Discovery Engine v1alpha (or records exact API diagnostics
+    alongside verified export bundle if blocked by Argolis billing license).
+invariants:
+- Every ADK agent entrypoint app/agent.py stays <= 250 lines with modular separation
+  across config.py, prompts.py, tools.py, and fast_api_app.py.
+- Every agent Dockerfile ends with a non-root USER (appuser) and runs uvicorn app.fast_api_app:app
+  without static credentials.
+- Zero real citizen PII (real CPF, DNI, passport numbers, emails, or addresses) in
+  code, logs, unit tests, or evals; use synthetic test IDs only (e.g. TRM-1001).
+- All user-facing replies of ciudadano-documentos (including errors and clarifying
+  questions) are strictly in Spanish, and all fees/requirements/statuses come exclusively
+  from deterministic tool outputs.
+- All PRs must pass pytest, Dockerfile contract validation, and ge_export.py validate
+  without modifying security-auditor guardrails.
+decisions:
+- id: ADR-001
+  title: Multi-agent ADK monorepo under agents/<slug>/
+  decision: Host multiple independent ADK agents under agents/<slug>/ inside one repository
+    governed by a single Scion ADK factory.
+- id: ADR-002
+  title: Vertex AI Agent Engine as default runtime and Gemini Enterprise export mode
+  decision: Standardize all factory-produced ADK agents on export_mode=agent_engine
+    on Vertex AI Agent Engine (us-central1) with native GE adkAgentDefinition registration.
+glossary:
+- term: GE App
+  definition: Gemini Enterprise application registered via Discovery Engine v1alpha
+    exposing ADK agents to enterprise users.
+- term: Agent Engine
+  definition: Vertex AI Agent Engine (ReasoningEngine) managed runtime hosting containerized
+    ADK Python agents.
+- term: Tramite
+  definition: Spanish citizen administrative procedure for issuing or renewing official
+    documents, identified in mocked tools by synthetic IDs such as TRM-1001.
+evaluation_pyramid:
+  l1_offline: pytest -q && python3 /opt/adk-factory/ge_export.py validate --manifest
+    ge_manifest.json
+  l2_sandbox: python3 /opt/adk-factory/adk_sandbox_gate.py (Vertex AI Agent Engine
+    + GE export in cabral-adk-ciudadano)
+not_verifiable_in_sandbox:
+- Live external government civil-registry APIs and payment gateways
+- Production Gemini Enterprise customer OAuth consent screen and corporate IdP federation
+- Customer private VPC peering and on-premises firewall rules
+waves:
+- id: W1-01
+  title: Establish multi-agent ADK monorepo convention (agents/<slug>/) and multi-agent
+    L1 check runner
+  req_ids:
+  - REQ-001
+  size: small
+  acceptance_criteria:
+  - Repository supports multiple independent ADK agents under agents/<slug>/ while
+    preserving root ADR-014 compatibility.
+  - A root pytest and validation run verifies both root scaffold and every agents/<slug>/
+    (pytest, Dockerfile non-root contract, ge_export.py validate).
+- id: W1-02
+  title: Build Spanish citizen document issuance ADK agent (agents/ciudadano-documentos/)
+    with mocked tools
+  req_ids:
+  - REQ-002
+  size: chunky
+  acceptance_criteria:
+  - agents/ciudadano-documentos/ implements modular ADK app (agent.py <= 250L, config.py,
+    prompts.py, tools.py, fast_api_app.py, Dockerfile USER appuser) 100% in Spanish.
+  - Deterministic mocked tools cover document requirements/fees/timelines (DNI/Cedula,
+    Pasaporte, Acta de Nacimiento, Licencia), appointment scheduling, and TRM-XXXX
+    status lookup.
+  - Unit tests and synthetic evalset pass offline with zero real PII.
+- id: W1-03
+  title: Deploy ciudadano-documentos to Vertex AI Agent Engine and register in Gemini
+    Enterprise (adk-factory-ge-app)
+  req_ids:
+  - REQ-003
+  size: small
+  acceptance_criteria:
+  - agents/ciudadano-documentos/ge_manifest.json uses export_mode=agent_engine targeting
+    project cabral-adk-ciudadano and app_id adk-factory-ge-app and passes ge_export.py
+    validate and export.
+  - adk-deployer deploys live to Vertex AI Agent Engine in us-central1 and adk-eval-tester
+    passes live query verification.
+  - adk-deployer registers the agent live in Gemini Enterprise app adk-factory-ge-app
+    (or records verified export bundle and exact API response if Argolis license restricts
+    registration).

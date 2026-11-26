@@ -8,3 +8,13 @@ NOTE: Keep `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md` byte-identical. CI blocks m
 - **MCP and Telemetry:** Set `tool_list_cache_ttl_seconds` on `McpToolset` and set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT="SPAN_AND_EVENT"`.
 - **Gemini Enterprise Export:** Keep `ge_manifest.json` schema-valid (`agent_engine` or `a2a` with A2A `v0.3.0` skill `tags`). Never deploy to PROD from agent containers.
 - **Verification:** Run `pytest tests/ -q` and `python3 /opt/adk-factory/ge_export.py validate --manifest ge_manifest.json` on every PR. Keep `evals/` 100% synthetic.
+
+<!-- gcp-fde-factory:start -->
+## Google Cloud FDE Factory Overlay (`adk@0.5.0`)
+- Factory overlay config: `.factory/hub-project.yaml` and `.factory/factory-profile.yaml`
+- In-place knowledge index: `.factory/knowledge-index.yaml`
+- Initial Wave-1 backlog: `.factory/waves/wave-1.yaml`
+- Coordinator standby brief: `.factory/coordinator-bootstrap-brief.md`
+- Repository conventions skill: `skills/cabral-adk-ciudadano-tmp-repo-conventions/SKILL.md`
+- Modernization backlog: `.factory/modernization-backlog.yaml`
+<!-- gcp-fde-factory:end -->

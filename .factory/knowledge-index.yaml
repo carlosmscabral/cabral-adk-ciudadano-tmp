@@ -1,0 +1,51 @@
+schema_version: '1'
+sources:
+- README.md
+- knowledge-plane/INDEX.md
+knowledge_files:
+- .factory/knowledge/requirements.md
+- .factory/knowledge/invariants.md
+- .factory/knowledge/decisions/README.md
+- .factory/knowledge/glossary.md
+- .factory/waves/wave-1.yaml
+requirements:
+- id: REQ-001
+  summary: Multi-agent ADK monorepo layout under agents/<slug>/
+  acceptance_criteria:
+  - Each ADK agent lives under agents/<slug>/ with native google-agents-cli ADR-014
+    layout (app/, Dockerfile with USER appuser, pyproject.toml, ge_manifest.json with
+    export_mode=agent_engine, tests/, evals/).
+  - Root pytest and validation checks verify both the root scaffold and every agents/<slug>/
+    directory.
+- id: REQ-002
+  summary: Spanish citizen document issuance ADK agent (mocked tools)
+  acceptance_criteria:
+  - agents/ciudadano-documentos/ implements an ADK agent 100% in Spanish covering
+    DNI/Cedula, Pasaporte, Acta de Nacimiento, and Licencia de Conducir.
+  - Deterministic mocked tools cover requirements/fees/timelines lookup, appointment
+    slot check and booking with mock confirmation code, and procedure status lookup
+    by synthetic TRM-XXXX ID.
+  - Unit tests and synthetic ADK evals pass offline with zero real PII.
+- id: REQ-003
+  summary: Vertex AI Agent Engine deployment and Gemini Enterprise export/registration
+  acceptance_criteria:
+  - agents/ciudadano-documentos/ge_manifest.json uses export_mode=agent_engine targeting
+    project cabral-adk-ciudadano and GE app_id adk-factory-ge-app, passing ge_export.py
+    validate and export.
+  - adk-deployer deploys the agent to Vertex AI Agent Engine in cabral-adk-ciudadano
+    (us-central1) and adk-eval-tester verifies live queries.
+  - adk-deployer registers the deployed Agent Engine into the live Gemini Enterprise
+    app adk-factory-ge-app via Discovery Engine v1alpha (or records exact API diagnostics
+    alongside verified export bundle if blocked by Argolis billing license).
+invariants:
+- Every ADK agent entrypoint app/agent.py stays <= 250 lines with modular separation
+  across config.py, prompts.py, tools.py, and fast_api_app.py.
+- Every agent Dockerfile ends with a non-root USER (appuser) and runs uvicorn app.fast_api_app:app
+  without static credentials.
+- Zero real citizen PII (real CPF, DNI, passport numbers, emails, or addresses) in
+  code, logs, unit tests, or evals; use synthetic test IDs only (e.g. TRM-1001).
+- All user-facing replies of ciudadano-documentos (including errors and clarifying
+  questions) are strictly in Spanish, and all fees/requirements/statuses come exclusively
+  from deterministic tool outputs.
+- All PRs must pass pytest, Dockerfile contract validation, and ge_export.py validate
+  without modifying security-auditor guardrails.

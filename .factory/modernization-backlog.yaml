@@ -1,0 +1,8 @@
+schema_version: '1'
+gaps:
+- id: GAP-CODEOWNERS
+  title: Add CODEOWNERS for protected paths and evals/
+  severity: low
+  effort: S
+  status: open
+  benefit: Enforces explicit human reviewers on sensitive directories.

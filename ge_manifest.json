@@ -1,16 +1,16 @@
 {
   "schema_version": "1",
   "export_mode": "agent_engine",
-  "display_name": "Starter ADK Enterprise Assistant",
-  "description": "Modular ADK starter agent deployed to Vertex AI Agent Engine and registered in Gemini Enterprise.",
+  "display_name": "ADK Multi-Agent Factory Starter",
+  "description": "Starter ADK agent deployed to Vertex AI Agent Engine and registered in Gemini Enterprise (adk-factory-ge-app).",
   "gemini_enterprise": {
-    "project_id": "replace-sandbox-project",
+    "project_id": "cabral-adk-ciudadano",
     "location": "global",
-    "app_id": "replace-ge-app-id",
+    "app_id": "adk-factory-ge-app",
     "assistant_id": "default_assistant"
   },
   "agent_engine": {
-    "reasoning_engine_resource": "projects/replace-sandbox-project/locations/us-central1/reasoningEngines/0000000000000000000"
+    "reasoning_engine_resource": "projects/cabral-adk-ciudadano/locations/us-central1/reasoningEngines/0000000000000000000"
   },
   "tool_authorizations": []
 }
