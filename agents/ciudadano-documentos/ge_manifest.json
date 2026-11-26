@@ -1,0 +1,16 @@
+{
+  "schema_version": "1",
+  "export_mode": "agent_engine",
+  "display_name": "Asistente Ciudadano para Emisión de Documentos",
+  "description": "Asistente ciudadano en español para consultar requisitos, tasas y plazos de emisión de documentos oficiales, agendar citas y verificar el estado de trámites sintéticos TRM-XXXX.",
+  "gemini_enterprise": {
+    "project_id": "cabral-adk-ciudadano",
+    "location": "global",
+    "app_id": "adk-factory-ge-app",
+    "assistant_id": "default_assistant"
+  },
+  "agent_engine": {
+    "reasoning_engine_resource": "projects/cabral-adk-ciudadano/locations/us-central1/reasoningEngines/0000000000000000000"
+  },
+  "tool_authorizations": []
+}
