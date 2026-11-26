@@ -20,6 +20,7 @@ Agente modular construido con Google Cloud Agent Development Kit (ADK) en format
 ## Verificación local (offline L1)
 
 ```bash
+# Desde agents/ciudadano-documentos/:
 python3 -m compileall -q app tests
 python3 -m py_compile app/agent.py app/fast_api_app.py
 GOOGLE_APPLICATION_CREDENTIALS=/dev/null GCE_METADATA_HOST=127.0.0.1:1 python3 -m pytest -q
@@ -47,6 +48,7 @@ Todas las superficies siguientes fueron verificadas en vivo con autenticación I
   agents-cli run \
     --url "https://us-central1-aiplatform.googleapis.com/v1/projects/427709713022/locations/us-central1/reasoningEngines/1948074295041196032" \
     --mode adk \
+    --app-name app \
     "¿Cuáles son los requisitos y la tasa para tramitar el pasaporte?"
   ```
 - **Crear sesión (`:query` / `async_create_session`):**
@@ -76,13 +78,25 @@ Evaluación independiente ejecutada bajo la cuenta de servicio de solo lectura/i
 - **Validación y paquete de exportación:** `ge_manifest.json` está vinculado al Reasoning Engine en vivo y pasa `ge_export.py validate` (`GE MANIFEST OK (agent_engine)`). El payload exportado (`ge_registration_payload.json`) fue verificado con SHA-256 `a206f37a53f1b3218030cae558167c6e1b616a6a5af5c82d0239530af456835e`.
 - **Estado de registro en vivo (`ge_agent_resource: null`):** El intento en vivo `POST .../engines/adk-factory-ge-app/assistants/default_assistant/agents` (`agents:create`) fue bloqueado por la restricción de licencia de Argolis con `HTTP 400 FAILED_PRECONDITION` (`"The user cannot create an agent since an active Gemini Enterprise license is not available. Please contact your GCP administrator to allocate an active license to you."`).
 - **Registro por un administrador GCP con licencia:**
-  1. **CLI (`ge_export.py`):**
+  1. **CLI (`ge_export.py`, ejecutado desde la raíz del repositorio en un entorno con `/opt/adk-factory`):**
      ```bash
      python3 /opt/adk-factory/ge_export.py validate --manifest agents/ciudadano-documentos/ge_manifest.json
      python3 /opt/adk-factory/ge_export.py export --manifest agents/ciudadano-documentos/ge_manifest.json --out dist/ge-export
-     python3 /opt/adk-factory/ge_export.py register --manifest agents/ciudadano-documentos/ge_manifest.json --sandbox-project cabral-adk-ciudadano
+     ADK_DEPLOYER_OAUTH_TOKEN="$(gcloud auth print-access-token)" \
+       python3 /opt/adk-factory/ge_export.py register \
+       --manifest agents/ciudadano-documentos/ge_manifest.json \
+       --quota-project cabral-adk-ciudadano
      ```
-  2. **Consola GCP:** abrir **Gemini Enterprise** -> aplicación `adk-factory-ge-app` -> **Add Agent** y vincular el recurso `projects/427709713022/locations/us-central1/reasoningEngines/1948074295041196032`.
+  2. **REST `curl` independiente (fuera del contenedor factory, usando `dist/ge-export/ge_registration_payload.json` y el comando `dry_run_curl` emitido en `dist/ge-export/ge_export_manifest.json`):**
+     ```bash
+     curl -X POST \
+       -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+       -H "Content-Type: application/json" \
+       -H "x-goog-user-project: cabral-adk-ciudadano" \
+       -d @dist/ge-export/ge_registration_payload.json \
+       "https://discoveryengine.googleapis.com/v1alpha/projects/cabral-adk-ciudadano/locations/global/collections/default_collection/engines/adk-factory-ge-app/assistants/default_assistant/agents"
+     ```
+  3. **Consola GCP:** abrir **Gemini Enterprise** -> aplicación `adk-factory-ge-app` -> **Add Agent** y vincular el recurso `projects/427709713022/locations/us-central1/reasoningEngines/1948074295041196032`.
 
 ### Seguimientos operativos no bloqueantes (W1-03)
 
