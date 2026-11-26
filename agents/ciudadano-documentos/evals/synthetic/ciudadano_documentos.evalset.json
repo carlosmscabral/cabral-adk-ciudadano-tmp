@@ -1,0 +1,224 @@
+{
+  "eval_set_id": "ciudadano_documentos_synthetic",
+  "name": "Evaluación Sintética en Español — Asistente Ciudadano de Documentos",
+  "description": "Casos sintéticos deterministas 100% en español sin datos personales reales para validar trayectoria de herramientas y respuestas fundamentadas.",
+  "eval_cases": [
+    {
+      "eval_id": "requisitos_dni_cedula",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Cuáles son los requisitos, el costo y el plazo para tramitar el DNI o Cédula?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Para tramitar el DNI / Cédula de Identidad necesita: comprobante de cita confirmada, copia simple del acta de nacimiento (primera emisión) o documento anterior (renovación), comprobante de pago de la tasa administrativa y toma presencial de fotografía y huellas biométricas en sede. La tasa simulada es de 15,00 USD, el plazo de entrega es de 5 días hábiles y la vigencia es de 10 años."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_requisitos_documento",
+                "args": {
+                  "tipo_documento": "DNI"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "requisitos_pasaporte",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "Necesito saber cuánto cuesta y cuánto demora sacar el pasaporte."
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "El trámite de Pasaporte tiene una tasa simulada de 85,00 USD y un plazo de entrega de 7 días hábiles, con una vigencia de 10 años para adultos y 5 años para menores. Requiere DNI o Cédula de Identidad vigente, comprobante de cita confirmada, comprobante de pago de la tasa de emisión, pasaporte anterior en caso de renovación y captura biométrica presencial en sede."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_requisitos_documento",
+                "args": {
+                  "tipo_documento": "Pasaporte"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "requisitos_acta_nacimiento",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Qué necesito para obtener una copia del acta de nacimiento?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Para obtener una copia del Acta de Nacimiento necesita datos registrales de referencia (año y sede de inscripción), comprobante de cita confirmada, comprobante de pago de la tasa de certificación y documento de identidad vigente del solicitante autorizado. La tasa simulada es de 8,00 USD y el plazo de entrega es de 2 días hábiles."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_requisitos_documento",
+                "args": {
+                  "tipo_documento": "Acta de Nacimiento"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "requisitos_licencia_conducir",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Cuál es la tasa y la vigencia de la licencia de conducir?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "La Licencia de Conducir tiene una tasa simulada de 45,00 USD, una vigencia de 5 años y un plazo de entrega de 3 días hábiles. Requiere DNI o Cédula de Identidad vigente, certificado de aptitud psicofísica vigente, comprobante de aprobación del examen teórico-práctico (primera emisión) o licencia anterior (renovación), y comprobante de cita confirmada y pago de tasa."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_requisitos_documento",
+                "args": {
+                  "tipo_documento": "Licencia de Conducir"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "disponibilidad_y_cita_dni",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "Quiero ver horarios disponibles para tramitar mi DNI en Sede Central."
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Para tramitar el DNI / Cédula de Identidad en Sede Central hay horarios disponibles el 2026-12-01 (09:00, 11:00 y 14:30) y el 2026-12-02 (10:00 y 15:00). Indíqueme la fecha, el horario y una referencia sintética si desea agendar su cita."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_disponibilidad_citas",
+                "args": {
+                  "tipo_documento": "DNI",
+                  "sede": "Sede Central"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "Por favor, agenda una cita para el DNI en Sede Central el 2026-12-01 a las 09:00 con la referencia CIUDADANO-DEMO."
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Su cita simulada para DNI / Cédula de Identidad en Sede Central el 2026-12-01 a las 09:00 fue confirmada con el código CITA-20261201-A79A bajo la referencia CIUDADANO-DEMO. Preséntese 15 minutos antes con su código de confirmación y los requisitos correspondientes."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "agendar_cita_documento",
+                "args": {
+                  "tipo_documento": "DNI",
+                  "sede": "Sede Central",
+                  "fecha": "2026-12-01",
+                  "horario": "09:00",
+                  "referencia_ciudadano": "CIUDADANO-DEMO"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "estado_tramite_trm_1002",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Cuál es el estado de mi trámite TRM-1002?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "El trámite TRM-1002 correspondiente a Pasaporte se encuentra en estado Listo para retiro en Sede Norte (solicitado el 2026-11-10, fecha estimada de entrega 2026-11-24). Puede acudir a Sede Norte en horario de atención (08:30 a 16:30) con su documento de identidad vigente y el comprobante del trámite TRM-1002."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_estado_tramite",
+                "args": {
+                  "id_tramite": "TRM-1002"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
