@@ -1,0 +1,183 @@
+# Contract 3 & 5 anti-forgery PR verification workflow for customer ADK repositories.
+# Fails closed when runtime image digest or PR Verdict is missing, enforces AGENTS/CLAUDE/GEMINI
+# parity, evals/tests tamper guard, PII/secret scan, GE export validation, live Vertex AI /
+# Gemini Enterprise provenance verification, and `if: always()` Janitor teardown.
+name: ADK Anti-Forgery Verdict & GE Export Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: read
+
+jobs:
+  verify-adk-verdict-and-ge-export:
+    runs-on: ubuntu-latest
+    env:
+      VERDICT_FILE: ".factory/verdicts/pr-${{ github.event.pull_request.number }}.json"
+      SANDBOX_PROJECT: "${{ vars.ADK_SANDBOX_PROJECT_ID }}"
+      EVALUATOR_SA: "${{ vars.ADK_EVALUATOR_SA_EMAIL }}"
+      JANITOR_SA: "${{ vars.ADK_JANITOR_SA_EMAIL }}"
+      WIF_PROVIDER: "${{ vars.GCP_WIF_PROVIDER }}"
+      ADK_RUNTIME_IMAGE: "${{ vars.ADK_RUNTIME_IMAGE_DIGEST }}"
+      REUSE_GE_AGENT: "${{ vars.ADK_REUSE_GE_AGENT }}"
+
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce AGENTS.md, CLAUDE.md, and GEMINI.md parity
+        run: |
+          cmp -s AGENTS.md CLAUDE.md
+          cmp -s AGENTS.md GEMINI.md
+
+      - name: Block unapproved evals/ edits without human label
+        env:
+          BASE_SHA: "${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+          PR_LABELS: "${{ join(github.event.pull_request.labels.*.name, ',') }}"
+        run: |
+          CHANGED="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+          if grep -Eq '^evals/' <<< "$CHANGED"; then
+            if ! grep -qw 'eval-change-approved' <<< "$PR_LABELS"; then
+              echo "::error::PR edits evals/ without human label 'eval-change-approved'."
+              exit 1
+            fi
+          fi
+          if grep -Eq '^(app/|agent/|Dockerfile$)' <<< "$CHANGED"; then
+            echo "REQUIRE_LIVE=true" >> "$GITHUB_ENV"
+          else
+            echo "REQUIRE_LIVE=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Scan evals/ and ge_manifest.json for PII and secrets
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          pats = {
+              "cpf": re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"),
+              "credit_card": re.compile(r"\b(?:\d{4}[- ]?){3}\d{4}\b"),
+              "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+              "bearer_token": re.compile(r"Bearer\s+[A-Za-z0-9._-]{20,}"),
+          }
+          for root in [pathlib.Path("evals"), pathlib.Path("ge_manifest.json")]:
+              files = [root] if root.is_file() else (list(root.rglob("*")) if root.exists() else [])
+              for f in files:
+                  if f.is_file():
+                      txt = f.read_text(encoding="utf-8", errors="ignore")
+                      for name, pat in pats.items():
+                          if pat.search(txt):
+                              print(f"Blocked pattern '{name}' detected in {f}", file=sys.stderr)
+                              sys.exit(1)
+          print("PII and secret scan clean.")
+          PY
+
+      - name: Fail closed if pinned runtime image or required Verdict is missing
+        env:
+          PR_LABELS: "${{ join(github.event.pull_request.labels.*.name, ',') }}"
+        run: |
+          if [[ -z "$ADK_RUNTIME_IMAGE" || "$ADK_RUNTIME_IMAGE" != *"@sha256:"* ]]; then
+            echo "::error::vars.ADK_RUNTIME_IMAGE_DIGEST must be set to a digest-pinned image from Stage 03."
+            exit 1
+          fi
+          if [[ ! -f "$VERDICT_FILE" ]]; then
+            if ! grep -qw 'no-verdict-approved' <<< "$PR_LABELS"; then
+              echo "::error::Missing required PR Verdict '$VERDICT_FILE' (add label 'no-verdict-approved' for docs-only PRs)."
+              exit 1
+            fi
+            echo "SKIP_VERDICT=true" >> "$GITHUB_ENV"
+          else
+            echo "SKIP_VERDICT=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Authenticate to Sandbox Evaluator SA via WIF
+        if: env.WIF_PROVIDER != ''
+        id: auth-eval
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: "${{ env.WIF_PROVIDER }}"
+          service_account: "${{ env.EVALUATOR_SA }}"
+          token_format: access_token
+
+      - name: Validate GE export bundle and verify PR Verdict inside pinned runtime image
+        env:
+          EVAL_ACCESS_TOKEN: "${{ steps.auth-eval.outputs.access_token }}"
+          PR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+          PR_NUM: "${{ github.event.pull_request.number }}"
+        run: |
+          if [[ -n "$EVAL_ACCESS_TOKEN" ]]; then
+            REG="${ADK_RUNTIME_IMAGE%%/*}"
+            printf '%s' "$EVAL_ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin "https://${REG}" >/dev/null
+          fi
+          # Bind Verdict commit_sha to the latest non-verdict code commit on the PR branch (HC-03 F6).
+          # Any code, test, or eval edit after the Verdict commit changes EXPECTED_CODE_SHA and fails closed.
+          export EXPECTED_CODE_SHA="$(git log -n 1 --format=%H "$PR_HEAD_SHA" -- . ':(exclude).factory/verdicts/')"
+          mkdir -p dist/ge-export
+          docker run --rm --entrypoint "" --user "$(id -u):$(id -g)" \
+            -v "$PWD:/workspace" -w /workspace \
+            -e EVAL_ACCESS_TOKEN -e EXPECTED_CODE_SHA -e PR_NUM \
+            -e VERDICT_FILE -e SANDBOX_PROJECT -e EVALUATOR_SA \
+            -e SKIP_VERDICT -e REQUIRE_LIVE \
+            "$ADK_RUNTIME_IMAGE" bash -euo pipefail -c '
+              python3 /opt/adk-factory/ge_export.py validate --manifest ge_manifest.json
+              python3 /opt/adk-factory/ge_export.py export --manifest ge_manifest.json --out dist/ge-export
+              if [[ "$SKIP_VERDICT" != "true" ]]; then
+                EXTRA_ARGS=()
+                if [[ "$REQUIRE_LIVE" == "true" ]]; then
+                  EXTRA_ARGS+=(--require-live)
+                fi
+                python3 /opt/gcp-fde/verify-verdict.py \
+                  --schema /opt/gcp-fde/schemas/verdict.schema.json \
+                  --verdict "$VERDICT_FILE" \
+                  --expected-pack adk \
+                  --expected-pr-number "$PR_NUM" \
+                  --expected-commit "$EXPECTED_CODE_SHA" \
+                  --evals-dir evals \
+                  --sandbox-project "$SANDBOX_PROJECT" \
+                  --expected-evaluator-sa "$EVALUATOR_SA" \
+                  "${EXTRA_ARGS[@]}"
+              fi
+            '
+
+      - name: Authenticate to Sandbox Janitor SA for always() teardown
+        if: always() && hashFiles(env.VERDICT_FILE) != '' && env.WIF_PROVIDER != '' && env.JANITOR_SA != ''
+        id: auth-janitor
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: "${{ env.WIF_PROVIDER }}"
+          service_account: "${{ env.JANITOR_SA }}"
+          token_format: access_token
+
+      - name: Delete ephemeral [CI] ReasoningEngine, Cloud Run service, and non-reused GE agent (if always)
+        if: always() && steps.auth-janitor.outputs.access_token != ''
+        env:
+          JANITOR_TOKEN: "${{ steps.auth-janitor.outputs.access_token }}"
+        run: |
+          RE_RES="$(jq -r '.ephemeral_app_name // empty' "$VERDICT_FILE")"
+          if [[ -n "$RE_RES" && "$RE_RES" == *"/reasoningEngines/"* ]]; then
+            LOC="$(echo "$RE_RES" | awk -F/ "{print \$4}")"
+            curl -fsS -X DELETE \
+              -H "Authorization: Bearer ${JANITOR_TOKEN}" \
+              -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
+              "https://${LOC}-aiplatform.googleapis.com/v1beta1/${RE_RES}?force=true" >/dev/null || true
+          elif [[ -n "$RE_RES" && "$RE_RES" == *"/services/"* ]]; then
+            curl -fsS -X DELETE \
+              -H "Authorization: Bearer ${JANITOR_TOKEN}" \
+              -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
+              "https://run.googleapis.com/v2/${RE_RES}" >/dev/null || true
+          fi
+          GE_RES="$(jq -r '.ge_agent_resource // empty' "$VERDICT_FILE")"
+          if [[ -n "$GE_RES" && "$GE_RES" == *"/agents/"* && "$GE_RES" != "$REUSE_GE_AGENT" ]]; then
+            GE_LOC="$(echo "$GE_RES" | awk -F/ "{print \$4}")"
+            PREFIX=""
+            [[ "$GE_LOC" != "global" ]] && PREFIX="${GE_LOC}-"
+            curl -fsS -X DELETE \
+              -H "Authorization: Bearer ${JANITOR_TOKEN}" \
+              -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
+              "https://${PREFIX}discoveryengine.googleapis.com/v1alpha/${GE_RES}" >/dev/null || true
+          fi

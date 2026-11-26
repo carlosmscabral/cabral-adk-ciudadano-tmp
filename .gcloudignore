@@ -1,0 +1,16 @@
+# Exclude local VCS, agent runtime metadata, tests, and scratch files from Cloud Build and agents-cli archives.
+#!include:.gitignore
+.git/
+.gitignore
+.gcloudignore
+.agents/
+.scion/
+.factory/
+.venv/
+__pycache__/
+*.pyc
+tests/
+evals/
+knowledge-plane/
+/extensions/
+/.agents-cli-original/
