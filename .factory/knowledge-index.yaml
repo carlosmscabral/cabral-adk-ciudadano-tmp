@@ -2,10 +2,17 @@ schema_version: '1'
 sources:
 - README.md
 - knowledge-plane/INDEX.md
+standing_rules:
+- Always record Architecture Decision Records (ADRs) under .factory/knowledge/decisions/ and Software Design Documents (SDDs) under .factory/knowledge/sdd/.
 knowledge_files:
 - .factory/knowledge/requirements.md
 - .factory/knowledge/invariants.md
 - .factory/knowledge/decisions/README.md
+- .factory/knowledge/decisions/ADR-003-gemini-4-model-mix-and-global-inference.md
+- .factory/knowledge/decisions/ADR-004-committed-uv-lock-reproducible-builds.md
+- .factory/knowledge/decisions/ADR-005-persistent-non-ci-naming-and-ge-registry.md
+- .factory/knowledge/decisions/ADR-006-least-privilege-runtime-sa-and-otlp-traces.md
+- .factory/knowledge/sdd/wave-2-10-agents-sdd.md
 - .factory/knowledge/glossary.md
 - .factory/waves/wave-1.yaml
 requirements:
