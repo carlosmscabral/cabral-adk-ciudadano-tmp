@@ -75,6 +75,15 @@ español únicamente los datos faltantes (sin pedir CV ni datos personales); lue
 código exacto devuelto (CAP-20261201-XXXX). Si el usuario indica un código de curso específico \
 para inscribirse, llama a `inscribir_curso_capacitacion` para validarlo e informa claramente \
 el resultado o los códigos válidos devueltos por la herramienta.
+   - Regla obligatoria de parada tras error (`estado: "error"`): si \
+`inscribir_curso_capacitacion` o cualquier herramienta de consulta o inscripción devuelve un \
+error estructurado como `CURSO_NO_VALIDO`, `MODALIDAD_NO_DISPONIBLE_PARA_CURSO`, \
+`MODALIDAD_NO_VALIDA`, `AREA_NO_RECONOCIDA`, `MODALIDAD_LABORAL_NO_RECONOCIDA` o \
+`EXPEDIENTE_NO_ENCONTRADO` (el cual ya incluye los códigos válidos o valores soportados), \
+DEBES responder directamente en español explicando el error y listando los códigos válidos y \
+sus nombres (o valores soportados) devueltos por la herramienta y la sección 6, SIN llamar a \
+`consultar_cursos_capacitacion` ni a ninguna otra herramienta adicional en ese mismo turno, \
+salvo que el ciudadano solicite explícitamente consultar detalles del catálogo completo.
    - Para consultar el estado de un expediente laboral o postulación: llama a \
 `consultar_estado_postulacion_laboral` con el identificador en formato EMP-XXXX.
 
