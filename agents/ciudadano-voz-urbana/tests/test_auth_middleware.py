@@ -8,6 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.auth import (
     AuthRateLimiter,
     extract_client_ip,
+    has_truthy_save_live_blob,
     is_public_http_path,
     sign_session_token,
     validate_ws_origin,
@@ -167,14 +168,49 @@ def test_login_cookie_attributes_protected_routes_logout_and_eval_bearer(
         assert TEST_SIGNING_KEY not in raw_status
         assert TEST_EVAL_TOKEN not in raw_status
 
-        # Authenticated request reaches /api/reasoning_engine validation (400/404, not 401).
-        re_resp = client.post(
-            "/api/reasoning_engine",
-            json={"class_method": "nonexistent_method", "input": {}},
-        )
-        assert re_resp.status_code == 404
+        # Browser demo PIN cookie IS accepted on /ws (with valid same-origin header).
+        login_cookie = client.cookies.get("live_demo_session")
+        assert login_cookie
+        demo_ws_headers = {
+            "Cookie": f"live_demo_session={login_cookie}",
+            "Origin": "https://testserver",
+        }
 
-        # Logout clears cookie and re-locks protected endpoints.
+        class _ImmediateEmptyRunner:
+            async def run_live(self, **_kwargs: object):
+                if False:
+                    yield None
+
+        prev_runner = getattr(fast_api_mod.app.state, "runner", None)
+        fast_api_mod.app.state.runner = _ImmediateEmptyRunner()
+        try:
+            with client.websocket_connect("/ws", headers=demo_ws_headers) as ws:
+                ready = ws.receive_json()
+                assert ready["type"] == "session_ready"
+        finally:
+            fast_api_mod.app.state.runner = prev_runner
+
+        # Browser demo PIN cookie is scoped strictly to /ws & /api/auth/* —
+        # internal ADK & eval routes MUST reject demo cookie auth (403 / WS 1008).
+        assert client.get("/apps/app").status_code == 403
+        assert (
+            client.post(
+                "/api/reasoning_engine",
+                json={"class_method": "nonexistent_method", "input": {}},
+            ).status_code
+            == 403
+        )
+        assert client.get("/a2a/app/.well-known/agent-card.json").status_code == 403
+        with pytest.raises(WebSocketDisconnect) as run_live_cookie_exc:
+            with client.websocket_connect(
+                "/run_live?app_name=app&user_id=u&session_id=s",
+                headers=demo_ws_headers,
+            ):
+                pass
+        assert run_live_cookie_exc.value.code == 1008
+        assert run_live_cookie_exc.value.reason == "Eval token required"
+
+        # Logout clears cookie and re-locks protected endpoints with 401.
         logout = client.post("/api/auth/logout")
         assert logout.status_code == 200
         assert client.get("/api/auth/status").json()["authenticated"] is False
@@ -188,6 +224,16 @@ def test_login_cookie_attributes_protected_routes_logout_and_eval_bearer(
             headers=bearer_headers,
         )
         assert re_bearer.status_code == 404
+        a2a_bearer = client.get(
+            "/a2a/app/.well-known/agent-card.json",
+            headers=bearer_headers,
+        )
+        assert a2a_bearer.status_code == 200
+        apps_bearer = client.get(
+            "/apps/app/users/eval-cli-user/sessions",
+            headers=bearer_headers,
+        )
+        assert apps_bearer.status_code == 200
 
         # Also supports X-Eval-Token header for RFC compatibility.
         re_xeval = client.post(
@@ -196,6 +242,66 @@ def test_login_cookie_attributes_protected_routes_logout_and_eval_bearer(
             headers={"X-Eval-Token": TEST_EVAL_TOKEN},
         )
         assert re_xeval.status_code == 404
+
+
+def test_save_live_blob_query_parser_and_run_live_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifies ?save_live_blob=true (or any truthy value) is rejected on /run_live even with Bearer."""
+    assert has_truthy_save_live_blob(b"") is False
+    assert has_truthy_save_live_blob(b"app_name=app&modalities=AUDIO") is False
+    assert has_truthy_save_live_blob(b"save_live_blob=false") is False
+    assert has_truthy_save_live_blob(b"save_live_blob=0") is False
+    assert has_truthy_save_live_blob(b"save_live_blob=no&save_live_blob=off") is False
+
+    for truthy_qs in (
+        b"save_live_blob=true",
+        b"save_live_blob=1",
+        b"save_live_blob=yes",
+        b"save_live_blob=on",
+        b"SAVE_LIVE_BLOB=True",
+        b"save_live_blob=",
+        b"save_live_blob=false&save_live_blob=true",
+    ):
+        assert has_truthy_save_live_blob(truthy_qs) is True
+
+    _configure_auth_env(monkeypatch)
+    import app.fast_api_app as fast_api_mod
+
+    fast_api_mod.app.state.auth_rate_limiter.reset()
+    bearer_headers = {"Authorization": "Bearer " + TEST_EVAL_TOKEN}
+    with TestClient(fast_api_mod.app, base_url="https://testserver") as client:
+        # WebSocket /run_live with truthy save_live_blob is rejected even with valid Bearer token.
+        for bad_path in (
+            "/run_live?app_name=app&user_id=u&session_id=s&save_live_blob=true",
+            "/run_live?app_name=app&save_live_blob=1",
+            "/run_live?save_live_blob=false&save_live_blob=true",
+            "wss://testserver//run_live?save_live_blob=true",
+        ):
+            with pytest.raises(WebSocketDisconnect) as blob_ws_exc:
+                with client.websocket_connect(bad_path, headers=bearer_headers):
+                    pass
+            assert blob_ws_exc.value.code == 1008
+            assert blob_ws_exc.value.reason == "save_live_blob is disabled"
+
+        # HTTP probe on /run_live?save_live_blob=true also fails closed with HTTP 403.
+        http_blob = client.get(
+            "/run_live?app_name=app&save_live_blob=true",
+            headers=bearer_headers,
+        )
+        assert http_blob.status_code == 403
+
+        # Even when AUTH_REQUIRED=false (local dev), save_live_blob=true remains blocked.
+        monkeypatch.setenv("AUTH_REQUIRED", "false")
+        assert client.get("/run_live?save_live_blob=true").status_code == 403
+        with pytest.raises(WebSocketDisconnect) as dev_blob_exc:
+            with client.websocket_connect(
+                "/run_live?save_live_blob=true",
+                headers={"Origin": "https://testserver"},
+            ):
+                pass
+        assert dev_blob_exc.value.code == 1008
+        assert dev_blob_exc.value.reason == "save_live_blob is disabled"
 
 
 def test_pin_lockout_enforces_5_failures_per_10_minutes_with_retry_after(

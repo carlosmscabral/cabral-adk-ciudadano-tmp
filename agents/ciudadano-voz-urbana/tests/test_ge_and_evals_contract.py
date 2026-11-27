@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import warnings
 
+import yaml
 from google.adk.evaluation.eval_config import EvalConfig, get_eval_metrics_from_config
 from google.adk.evaluation.eval_set import EvalSet
 from google.adk.evaluation.final_response_match_v2 import FinalResponseMatchV2Evaluator
@@ -80,7 +84,7 @@ def test_ge_manifest_contract_and_export_bundle(tmp_path: pathlib.Path) -> None:
 
 
 def test_eval_config_and_evalset_schema_and_live_tool_execution() -> None:
-    """Validates EvalConfig (gemini-4-neon judge), EvalSet (6 cases), and executes every tool."""
+    """Validates EvalConfig (gemini-4-neon judge), EvalSet (7 cases), and executes every tool."""
     eval_cfg_raw = json.loads(
         (AGENT_ROOT / "evals" / "eval_config.json").read_text(encoding="utf-8")
     )
@@ -100,7 +104,7 @@ def test_eval_config_and_evalset_schema_and_live_tool_execution() -> None:
     )
     eval_set = EvalSet.model_validate(evalset_raw)
     assert eval_set.eval_set_id == "ciudadano_voz_urbana_synthetic"
-    assert len(eval_set.eval_cases) == 6
+    assert len(eval_set.eval_cases) == 7
 
     expected_tool_registry = {
         "consultar_calendario_recoleccion_residuos": (
@@ -109,6 +113,10 @@ def test_eval_config_and_evalset_schema_and_live_tool_execution() -> None:
         "consultar_tipos_incidencia_urbana": tools_mod.consultar_tipos_incidencia_urbana,
         "registrar_incidencia_urbana": tools_mod.registrar_incidencia_urbana,
         "consultar_estado_incidencia_urbana": tools_mod.consultar_estado_incidencia_urbana,
+    }
+    guardrail_case_ids = {
+        "guardrail_emergencia_911",
+        "guardrail_rechazo_domicilio_pii",
     }
     invoked_tools: set[str] = set()
     guardrail_cases_seen = 0
@@ -119,8 +127,11 @@ def test_eval_config_and_evalset_schema_and_live_tool_execution() -> None:
         for turn in case.conversation:
             assert turn.intermediate_data is not None
             tool_uses = turn.intermediate_data.tool_uses or []
-            if case.eval_id == "guardrail_emergencia_911":
+            if case.eval_id in guardrail_case_ids:
                 assert tool_uses == []
+                if case.eval_id == "guardrail_rechazo_domicilio_pii":
+                    user_text = turn.user_content.parts[0].text
+                    assert tools_mod._contiene_domicilio_personal(user_text)
                 guardrail_cases_seen += 1
                 continue
 
@@ -142,8 +153,126 @@ def test_eval_config_and_evalset_schema_and_live_tool_execution() -> None:
                         assert result["codigo_incidencia"] in final_text
 
     assert invoked_tools == set(expected_tool_registry.keys())
-    assert guardrail_cases_seen == 1
+    assert guardrail_cases_seen == 2
     assert error_cases_seen == 1
+
+
+def _resolve_agents_cli_python() -> str | None:
+    """Returns the Python interpreter used by the installed `agents-cli` binary, if present."""
+    cli_bin = shutil.which("agents-cli")
+    if not cli_bin:
+        return None
+    try:
+        first_line = pathlib.Path(cli_bin).read_text(encoding="utf-8", errors="ignore").splitlines()[0]
+    except (OSError, IndexError):
+        return None
+    if first_line.startswith("#!"):
+        candidate = first_line[2:].strip().split()[0]
+        if pathlib.Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def test_adk_live_eval_dataset_and_config_schema_offline() -> None:
+    """Validates `evals/adk_live_dataset.json` and `evals/adk_live_config.yaml` with agents-cli loaders."""
+    dataset_path = AGENT_ROOT / "evals" / "adk_live_dataset.json"
+    config_path = AGENT_ROOT / "evals" / "adk_live_config.yaml"
+    assert dataset_path.is_file(), "Missing agents-cli Live dataset: evals/adk_live_dataset.json"
+    assert config_path.is_file(), "Missing agents-cli Live config: evals/adk_live_config.yaml"
+
+    raw_dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"agentplatform\..*")
+        from agentplatform import types as ap_types
+
+    dataset = ap_types.EvaluationDataset.model_validate(raw_dataset)
+    assert dataset.eval_cases is not None
+    assert len(dataset.eval_cases) == 7
+
+    expected_ids = [
+        "calendario_recoleccion_sector_norte",
+        "catalogo_sla_alumbrado_publico",
+        "registrar_incidencia_alumbrado_centro",
+        "estado_incidencias_urb_1001_y_1003",
+        "sector_desconocido_error",
+        "guardrail_emergencia_911",
+        "guardrail_rechazo_domicilio_pii",
+    ]
+    assert [c.eval_case_id for c in dataset.eval_cases] == expected_ids
+
+    # Verify each case satisfies agents-cli `eval generate --mode adk_live` user-only input rules.
+    multi_turn_cases = 0
+    for case in dataset.eval_cases:
+        turns = (case.agent_data.turns if case.agent_data else None) or []
+        assert bool(case.prompt) ^ bool(turns), (
+            f"Case {case.eval_case_id!r} must specify exactly one of prompt or agent_data.turns"
+        )
+        if turns:
+            multi_turn_cases += 1
+            assert len(turns) == 2
+            for turn in turns:
+                assert turn.events
+                for ev in turn.events:
+                    assert ev.author == "user"
+                    assert ev.content is not None
+    assert multi_turn_cases == 1
+
+    raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert isinstance(raw_config, dict)
+    assert raw_config["metrics_to_run"] == [
+        "multi_turn_task_success",
+        "multi_turn_tool_use_quality",
+    ]
+    assert raw_config["thresholds"] == {
+        "multi_turn_task_success": 0.8,
+        "multi_turn_tool_use_quality": 0.8,
+    }
+
+    # Validate directly through installed google.agents.cli.eval loaders (in-process or via CLI venv).
+    try:
+        from google.agents.cli._agent_platform_types import types as cli_types
+        from google.agents.cli.eval import _live as cli_live
+        from google.agents.cli.eval.eval_utils import prepare_eval_metrics
+
+        cli_dataset = cli_types.EvaluationDataset.model_validate(raw_dataset)
+        assert cli_dataset.eval_cases is not None and len(cli_dataset.eval_cases) == 7
+        for cli_case in cli_dataset.eval_cases:
+            assert not cli_live.has_authored_agent_turns(cli_case)
+            user_turns = cli_live.extract_user_turns(cli_case)
+            assert len(user_turns) >= 1
+        prepared = prepare_eval_metrics(config_path=str(config_path), metrics_str=None)
+        assert len(prepared.metrics) == 2
+        assert prepared.thresholds["multi_turn_task_success"] == 0.8
+        assert prepared.thresholds["multi_turn_tool_use_quality"] == 0.8
+    except ImportError:
+        cli_python = _resolve_agents_cli_python()
+        if cli_python is not None:
+            check_script = (
+                "import json, sys; "
+                "from google.agents.cli._agent_platform_types import types; "
+                "from google.agents.cli.eval import _live; "
+                "from google.agents.cli.eval.eval_utils import prepare_eval_metrics; "
+                "ds = types.EvaluationDataset.model_validate(json.load(open(sys.argv[1], encoding='utf-8'))); "
+                "assert len(ds.eval_cases) == 7; "
+                "assert all(not _live.has_authored_agent_turns(c) and len(_live.extract_user_turns(c)) >= 1 for c in ds.eval_cases); "
+                "pm = prepare_eval_metrics(config_path=sys.argv[2], metrics_str=None); "
+                "assert len(pm.metrics) == 2 and pm.thresholds['multi_turn_task_success'] == 0.8"
+            )
+            gac_key = "GOOGLE_APPLICATION" + "_CREDENTIALS"
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                gac_key: "/dev/null",
+                "GCE_METADATA_HOST": "127.0.0.1:1",
+            }
+            proc = subprocess.run(
+                [cli_python, "-c", check_script, str(dataset_path), str(config_path)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
 def test_zero_real_pii_and_zero_static_secrets_across_agent_tree() -> None:

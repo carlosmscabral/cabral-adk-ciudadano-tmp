@@ -55,6 +55,7 @@ def test_settings_defaults_and_manifest_alignment(monkeypatch: pytest.MonkeyPatc
         "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
         "AUTH_REQUIRED",
         "MAX_CONCURRENT_LIVE_SESSIONS",
+        "MAX_SESSIONS_PER_IP_WINDOW",
         "MAX_LIVE_SESSION_SECONDS",
         "LIVE_IDLE_TIMEOUT_SECONDS",
     ):
@@ -74,6 +75,7 @@ def test_settings_defaults_and_manifest_alignment(monkeypatch: pytest.MonkeyPatc
     assert cfg.otel_capture_content == "SPAN_AND_EVENT"
     assert cfg.auth_required is True
     assert cfg.max_concurrent_live_sessions == 5
+    assert cfg.max_sessions_per_ip_window == 3
     assert cfg.max_live_session_seconds == 300
     assert cfg.live_idle_timeout_seconds == 60
 

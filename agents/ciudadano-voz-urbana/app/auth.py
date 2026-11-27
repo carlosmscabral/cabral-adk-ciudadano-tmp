@@ -1,21 +1,29 @@
 """Fail-closed PIN/HMAC session auth, anti-CSWSH Origin check, and rate-limiting (ADR-007).
 
-Protects `/ws`, `/run_live`, `/apps/*`, `/api/reasoning_engine`, and all non-public
-surfaces by default. Public access is restricted strictly to `/health`, `/`,
-`/static/*`, and `/api/auth/{login,logout,status}`.
+Protects `/ws`, `/run_live`, `/apps/*`, `/api/reasoning_engine`, `/a2a/*`, and all
+non-public surfaces by default:
+- Public access is restricted strictly to `/health`, `/`, `/static/*`, and
+  `/api/auth/{login,logout,status}`.
+- Browser demo PIN cookie (`live_demo_session`) is scoped strictly to `/ws` (and
+  `/api/auth/*`); internal ADK & eval routes (`/run_live`, `/apps/*`,
+  `/api/reasoning_engine`, `/a2a/*`) require `Authorization: Bearer <LIVE_EVAL_TOKEN>`
+  (or `X-Eval-Token`).
+- Any truthy `save_live_blob` query parameter on `/run_live` is unconditionally
+  rejected to preserve zero raw audio persistence across all routes.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from http.cookies import SimpleCookie
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -32,8 +40,33 @@ PUBLIC_EXACT_PATHS = frozenset(
     }
 )
 _LOCAL_PLAIN_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]", "testserver"})
+_FALSY_QUERY_VALUES = frozenset({"0", "false", "f", "no", "n", "off"})
 _MAX_PIN_LENGTH = 128
 _MAX_TRACKED_IPS = 10_000
+
+
+def _is_run_live_path(path: str) -> bool:
+    """Returns True when `path` normalizes to ADK's `/run_live` endpoint."""
+    if not path:
+        return False
+    normalized = re.sub(r"/+", "/", path).rstrip("/").lower()
+    return normalized == "/run_live"
+
+
+def has_truthy_save_live_blob(query_string: bytes | str | None) -> bool:
+    """Returns True if any `save_live_blob` query param is present with a non-falsy value."""
+    if not query_string:
+        return False
+    raw = (
+        query_string.decode("latin-1", errors="ignore")
+        if isinstance(query_string, (bytes, bytearray))
+        else str(query_string)
+    )
+    for key, value in parse_qsl(raw, keep_blank_values=True):
+        if key.strip().lower() == "save_live_blob":
+            if value.strip().lower() not in _FALSY_QUERY_VALUES:
+                return True
+    return False
 
 
 def _header_value(headers: Any, name: str) -> str:
@@ -353,63 +386,94 @@ class FailClosedAuthMiddleware:
         cfg = self._settings_provider()
         path = str(scope.get("path") or "")
         headers = scope.get("headers") or []
+        query_string = scope.get("query_string") or b""
 
         if scope_type == "http":
             if is_public_http_path(path):
                 await self.app(scope, receive, send)
                 return
 
-            if not cfg.auth_required:
-                await self.app(scope, receive, send)
-                return
+            if cfg.auth_required and not verify_eval_token(headers, cfg.live_eval_token):
+                if not cfg.live_eval_token:
+                    await _send_json_response(
+                        send,
+                        503,
+                        {"detail": "Autenticación no configurada en el servidor."},
+                    )
+                    return
 
-            if verify_eval_token(headers, cfg.live_eval_token):
-                await self.app(scope, receive, send)
-                return
+                cookie_val = extract_session_cookie(headers, cfg.session_cookie_name)
+                if (
+                    cfg.demo_token_signing_key
+                    and verify_session_token(cookie_val, cfg.demo_token_signing_key) is not None
+                ):
+                    await _send_json_response(
+                        send,
+                        403,
+                        {
+                            "detail": (
+                                "La sesión por PIN está limitada al canal /ws; "
+                                "esta ruta requiere LIVE_EVAL_TOKEN."
+                            )
+                        },
+                    )
+                    return
 
-            if not cfg.demo_token_signing_key:
                 await _send_json_response(
                     send,
-                    503,
-                    {"detail": "Autenticación no configurada en el servidor."},
+                    401,
+                    {"detail": "Autenticación de evaluación requerida."},
                 )
                 return
 
-            cookie_val = extract_session_cookie(headers, cfg.session_cookie_name)
-            if verify_session_token(cookie_val, cfg.demo_token_signing_key) is not None:
-                await self.app(scope, receive, send)
+            if _is_run_live_path(path) and has_truthy_save_live_blob(query_string):
+                await _send_json_response(
+                    send,
+                    403,
+                    {
+                        "detail": (
+                            "El parámetro save_live_blob está deshabilitado por política "
+                            "de cero persistencia de audio."
+                        )
+                    },
+                )
                 return
 
-            await _send_json_response(
-                send,
-                401,
-                {"detail": "Autenticación requerida."},
-            )
+            await self.app(scope, receive, send)
             return
 
-        # WebSocket scope: enforce fail-closed auth AND strict anti-CSWSH Origin check.
+        # WebSocket scope: enforce scoped auth (cookie ONLY on /ws; eval token on /run_live),
+        # strict anti-CSWSH Origin check, and unconditional save_live_blob block on /run_live.
         via_eval_token = verify_eval_token(headers, cfg.live_eval_token)
-        if cfg.auth_required:
-            if not via_eval_token:
-                if not cfg.demo_token_signing_key:
-                    await send(
-                        {
-                            "type": "websocket.close",
-                            "code": 1008,
-                            "reason": "Authentication not configured",
-                        }
-                    )
-                    return
-                cookie_val = extract_session_cookie(headers, cfg.session_cookie_name)
-                if verify_session_token(cookie_val, cfg.demo_token_signing_key) is None:
-                    await send(
-                        {
-                            "type": "websocket.close",
-                            "code": 1008,
-                            "reason": "Authentication required",
-                        }
-                    )
-                    return
+        if cfg.auth_required and not via_eval_token:
+            if path != "/ws":
+                await send(
+                    {
+                        "type": "websocket.close",
+                        "code": 1008,
+                        "reason": "Eval token required",
+                    }
+                )
+                return
+            if not cfg.demo_token_signing_key:
+                await send(
+                    {
+                        "type": "websocket.close",
+                        "code": 1008,
+                        "reason": "Authentication not configured",
+                    }
+                )
+                return
+            cookie_val = extract_session_cookie(headers, cfg.session_cookie_name)
+            if verify_session_token(cookie_val, cfg.demo_token_signing_key) is None:
+                await send(
+                    {
+                        "type": "websocket.close",
+                        "code": 1008,
+                        "reason": "Authentication required",
+                    }
+                )
+                return
 
         if not validate_ws_origin(
             headers,
@@ -421,6 +485,16 @@ class FailClosedAuthMiddleware:
                     "type": "websocket.close",
                     "code": 1008,
                     "reason": "Origin not allowed",
+                }
+            )
+            return
+
+        if _is_run_live_path(path) and has_truthy_save_live_blob(query_string):
+            await send(
+                {
+                    "type": "websocket.close",
+                    "code": 1008,
+                    "reason": "save_live_blob is disabled",
                 }
             )
             return

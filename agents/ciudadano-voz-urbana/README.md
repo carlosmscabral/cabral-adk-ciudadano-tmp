@@ -11,18 +11,25 @@ Agente ADK modular en español con audio bidireccional en tiempo real (**Vertex 
 - **Zero Node.js / npm:** Consola SPA en Vanilla JS + `AudioWorklet` (`16 kHz` captura / `24 kHz` reproducción) bajo `app/static/`.
 - **Seguridad fail-closed (`app/auth.py`):**
   - Rutas públicas exclusivamente `/health`, `/`, `/static/*` y `/api/auth/{login,logout,status}`.
-  - Middleware ASGI fail-closed protegiendo `/ws`, `/run_live`, `/apps/*` y `/api/reasoning_engine`.
-  - Verificación de `DEMO_ACCESS_PIN` en tiempo constante (`hmac.compare_digest`), cookie `HttpOnly; Secure; SameSite=Strict` firmada con HMAC-SHA256 (`DEMO_TOKEN_SIGNING_KEY`), lockout anti-fuerza-bruta (`5` fallos / `10` min), soporte `Authorization: Bearer <LIVE_EVAL_TOKEN>` / `X-Eval-Token` para L2 eval, y validación anti-CSWSH de `Origin` en WebSocket.
-- **Límites FinOps (`app/live_ws.py`):** máximo `5` sesiones concurrentes, tope rígido de `300s` por llamada (aviso a los `30s`), timeout por inactividad de `60s` y límite de tamaño de tramas PCM.
+  - Middleware ASGI fail-closed que limita la cookie de sesión por PIN (`live_demo_session`) estrictamente a `/ws` (y `/api/auth/*`), exige `Authorization: Bearer <LIVE_EVAL_TOKEN>` (o `X-Eval-Token`) en `/run_live`, `/apps/*`, `/api/reasoning_engine` y `/a2a/*`, y bloquea cualquier parámetro `save_live_blob` verdadero en `/run_live`.
+  - Verificación de `DEMO_ACCESS_PIN` en tiempo constante (`hmac.compare_digest`), cookie `HttpOnly; Secure; SameSite=Strict` firmada con HMAC-SHA256 (`DEMO_TOKEN_SIGNING_KEY`), lockout anti-fuerza-bruta (`5` fallos / `10` min), y validación anti-CSWSH de `Origin` en WebSocket.
+- **Límites FinOps (`app/live_ws.py`):** máximo `5` sesiones concurrentes, hasta `3` sesiones nuevas por IP cada `10` minutos, tope rígido de `300s` por llamada (aviso a los `30s`), timeout por inactividad de `60s` y límite de tamaño de tramas PCM.
 - **Política Zero-PII y Emergencias 911:** 4 herramientas deterministas puras (`app/tools.py`) con rechazo activo de PII y domicilios particulares, y derivación inmediata al `911` sin invocar herramientas.
 
-## Verificación Offline (Level 1)
+## Verificación Offline (Level 1) y Live Eval (`adk_live`, Level 2)
 
 ```bash
 GOOGLE_APPLICATION_CREDENTIALS=/dev/null GCE_METADATA_HOST=127.0.0.1:1 \
   uv run --frozen pytest -q -W error::pytest.PytestConfigWarning
 
 python3 /opt/adk-factory/ge_export.py validate --manifest ge_manifest.json
+
+# Evaluación Live (Level 2 contra despliegue efímero en Cloud Run):
+# agents-cli eval run --mode adk_live \
+#   --dataset evals/adk_live_dataset.json \
+#   --config evals/adk_live_config.yaml \
+#   --url <CLOUD_RUN_URL> --app-name app \
+#   -H "Authorization: Bearer <LIVE_EVAL_TOKEN>"
 ```
 
 ## Build & Deploy en Cloud Run (`us-central1`)

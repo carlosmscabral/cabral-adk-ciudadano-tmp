@@ -164,7 +164,7 @@ def load_settings() -> AgentSettings:
             os.environ.get("MAX_CONCURRENT_LIVE_SESSIONS"), default=5, minimum=1
         ),
         max_sessions_per_ip_window=_parse_positive_int(
-            os.environ.get("MAX_SESSIONS_PER_IP_WINDOW"), default=5, minimum=1
+            os.environ.get("MAX_SESSIONS_PER_IP_WINDOW"), default=3, minimum=1
         ),
         max_live_session_seconds=_parse_positive_int(
             os.environ.get("MAX_LIVE_SESSION_SECONDS"), default=300, minimum=1

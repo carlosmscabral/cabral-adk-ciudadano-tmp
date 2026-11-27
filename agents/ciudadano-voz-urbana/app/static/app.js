@@ -16,6 +16,7 @@ const state = {
   captureCtx: null,
   playbackCtx: null,
   captureNode: null,
+  silentGain: null,
   playbackNode: null,
   mediaStream: null,
   timerHandle: null,
@@ -252,6 +253,10 @@ async function teardownAudio() {
     state.captureNode.disconnect();
     state.captureNode = null;
   }
+  if (state.silentGain) {
+    state.silentGain.disconnect();
+    state.silentGain = null;
+  }
   if (state.playbackNode) {
     flushPlaybackAudio();
     state.playbackNode.disconnect();
@@ -316,19 +321,30 @@ async function initAudioPipelines(ws) {
   await captureCtx.audioWorklet.addModule("/static/pcm-capture-worklet.js");
   const source = captureCtx.createMediaStreamSource(stream);
   const captureNode = new AudioWorkletNode(captureCtx, "pcm-capture-processor");
+  const silentGain = captureCtx.createGain();
+  silentGain.gain.value = 0;
   captureNode.port.onmessage = (event) => {
     if (ws.readyState === WebSocket.OPEN && event.data instanceof ArrayBuffer) {
       ws.send(event.data);
     }
   };
   source.connect(captureNode);
+  captureNode.connect(silentGain);
+  silentGain.connect(captureCtx.destination);
+  if (captureCtx.state === "suspended") {
+    await captureCtx.resume();
+  }
   state.captureNode = captureNode;
+  state.silentGain = silentGain;
 
   const playbackCtx = new AudioContext({ sampleRate: 24000 });
   state.playbackCtx = playbackCtx;
   await playbackCtx.audioWorklet.addModule("/static/pcm-playback-worklet.js");
   const playbackNode = new AudioWorkletNode(playbackCtx, "pcm-playback-processor");
   playbackNode.connect(playbackCtx.destination);
+  if (playbackCtx.state === "suspended") {
+    await playbackCtx.resume();
+  }
   state.playbackNode = playbackNode;
 }
 

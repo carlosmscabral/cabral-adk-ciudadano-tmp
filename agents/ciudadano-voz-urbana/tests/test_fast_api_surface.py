@@ -101,11 +101,17 @@ def test_fast_api_spa_static_assets_health_a2a_and_reasoning_engine(
             r = client.get(f"/static/{asset}")
             assert r.status_code == 200, f"Missing static asset: {asset}"
 
-        # Verify app.js implements finished=true replace and barge-in flush without innerHTML
+        # Verify app.js implements finished=true replace, barge-in flush, and WebKit/Safari
+        # AudioWorklet compatibility (muted GainNode + AudioContext.resume) without innerHTML.
         app_js = client.get("/static/app.js").text
         assert "innerHTML" not in app_js
         assert 'type: "flush"' in app_js
         assert "applyTranscriptUpdate" in app_js
+        assert "createGain()" in app_js
+        assert "gain.value = 0" in app_js
+        assert "captureCtx.destination" in app_js
+        assert "captureCtx.resume()" in app_js
+        assert "playbackCtx.resume()" in app_js
 
         # Verify dynamic A2A AgentCard with v0.3 compat (authenticated)
         card_resp = client.get("/a2a/app/.well-known/agent-card.json", headers=auth_headers)
