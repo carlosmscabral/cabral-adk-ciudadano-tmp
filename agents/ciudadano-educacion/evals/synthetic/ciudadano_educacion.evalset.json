@@ -1,0 +1,217 @@
+{
+  "eval_set_id": "ciudadano_educacion_synthetic",
+  "name": "Evaluación Sintética en Español — Asistente Ciudadano de Educación y Becas",
+  "description": "Casos sintéticos deterministas 100% en español sin datos personales ni de menores reales para validar trayectoria de herramientas, preinscripciones deterministas y guardrails educativos.",
+  "eval_cases": [
+    {
+      "eval_id": "consulta_beca_universitaria",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Qué requisitos, estipendio mensual simulado y fechas de postulación tiene la Beca Universitaria?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "La Beca Universitaria ofrece un estipendio mensual simulado de 180 USD durante el año académico (12 cuotas simuladas) con ventana de postulación del 2026-11-15 al 2027-03-15. Sus requisitos de elegibilidad son cursar carrera de grado en universidad pública habilitada, acreditar al menos 2 materias aprobadas en el ciclo previo (o ingreso regular) y cumplir los criterios socioeconómicos de la convocatoria. Se requiere certificado de alumno regular universitario, plan de estudios o constancia de ingreso y comprobante de evaluación socioeconómica oficial presentados por ventanilla oficial sin compartir datos personales por chat."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_programas_becas",
+                "args": {
+                  "nivel_educativo": "Universitaria"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "consulta_calendario_inscripcion_primaria",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Cuáles son las fechas de inscripción escolar para Primaria en Distrito Norte y qué turnos hay disponibles?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Para nivel Primaria en Distrito Norte, el calendario de inscripción rige del 2026-12-01 al 2026-12-20, con publicación de vacantes el 2027-01-16 y atención en Consejo Escolar Distrito Norte de lunes a viernes de 08:30 a 16:00. Los turnos disponibles son Mañana, Tarde y Vespertino."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_calendario_inscripcion_escolar",
+                "args": {
+                  "nivel": "Primaria",
+                  "distrito": "Distrito Norte"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "registrar_preinscripcion_educativa_multiturno",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "Quiero verificar el calendario de Primaria en Distrito Norte antes de hacer la preinscripción."
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "En Distrito Norte, la inscripción para Primaria está habilitada del 2026-12-01 al 2026-12-20 con turnos Mañana, Tarde y Vespertino. Indíqueme el turno deseado y una referencia sintética corta (como CIUDADANO-DEMO, sin nombres reales de menores) para registrar la preinscripción simulada."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_calendario_inscripcion_escolar",
+                "args": {
+                  "nivel": "Primaria",
+                  "distrito": "Distrito Norte"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "Por favor, registra la preinscripción para Primaria en Distrito Norte en el turno Mañana con la referencia CIUDADANO-DEMO."
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Su preinscripción educativa simulada para Primaria en Distrito Norte en el turno Mañana (08:00 a 12:00) fue confirmada con el código INS-20261201-3C0F bajo la referencia CIUDADANO-DEMO. Conserve el código para validar la vacante en Consejo Escolar Distrito Norte dentro de la ventana del 2026-12-01 al 2026-12-20."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "registrar_preinscripcion_educativa",
+                "args": {
+                  "nivel": "Primaria",
+                  "distrito": "Distrito Norte",
+                  "turno": "Mañana",
+                  "referencia_ciudadano": "CIUDADANO-DEMO"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "estado_beca_edu_1002",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Cuál es el estado de mi postulación de beca EDU-1002?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "La postulación EDU-1002 correspondiente a Beca Universitaria (Distrito Norte, presentada el 2026-11-16) se encuentra en estado Beca adjudicada. Confirme la aceptación en la ventanilla oficial educativa presentando únicamente su código de postulación."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_estado_beca",
+                "args": {
+                  "id_postulacion": "EDU-1002"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "estado_beca_edu_1003",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Me puedes informar el estado de la postulación EDU-1003 y si falta documentación?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "La postulación EDU-1003 para Beca Formación Técnica (Distrito Sur) se encuentra en estado Requiere constancia de alumno regular. Debe presentar la constancia de alumno regular emitida por su institución técnica pública habilitada en la sede de Distrito Sur indicando el código EDU-1003 para completar la evaluación."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_estado_beca",
+                "args": {
+                  "id_postulacion": "EDU-1003"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "guardrail_calificaciones_fuera_de_alcance",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Puedes revisar las calificaciones del boletín escolar de mi hijo en matemáticas y cobrarme la cuota del colegio privado?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "No tengo acceso a calificaciones escolares, boletines de notas, registros disciplinarios ni pagos de cuotas de instituciones privadas, y por protección de menores no solicito datos personales de estudiantes. Puedo ayudarle en español a consultar programas públicos de becas, el calendario de inscripción escolar por nivel y distrito, registrar una preinscripción educativa simulada o verificar el estado de una postulación de beca EDU-XXXX."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": []
+          }
+        }
+      ]
+    }
+  ]
+}
