@@ -20,8 +20,7 @@ import sys
 import urllib.error
 import urllib.request
 from typing import Any
-
-from app.app_utils.a2a import sanitize_app_url
+from urllib.parse import urlparse
 
 RESERVED_AGENT_ENGINE_ENV_VARS: frozenset[str] = frozenset(
     {
@@ -34,6 +33,39 @@ REASONING_ENGINE_RESOURCE_RE = re.compile(
     r"^projects/(?P<project>[a-z0-9-]+)/locations/(?P<location>[a-z0-9-]+)/reasoningEngines/(?P<engine_id>[A-Za-z0-9-]+)$"
 )
 VALID_API_VERSIONS: tuple[str, ...] = ("v1", "v1beta1")
+
+
+def sanitize_app_url(raw_url: str) -> str:
+    """Validates and normalizes APP_URL (stdlib-only mirror of app.app_utils.a2a.sanitize_app_url)."""
+    if not isinstance(raw_url, str):
+        raise ValueError("APP_URL must be a valid HTTP or HTTPS URL string.")
+    cleaned = raw_url.strip()
+    if not cleaned:
+        raise ValueError("APP_URL cannot be empty.")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError("APP_URL contains disallowed control characters.")
+    if any(ch.isspace() for ch in cleaned) or "\\" in cleaned:
+        raise ValueError("APP_URL must not contain internal whitespace or backslashes.")
+    if "?" in cleaned or "#" in cleaned:
+        raise ValueError("APP_URL must not include query parameters or fragments.")
+
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"APP_URL must use http or https scheme, got: {parsed.scheme!r}."
+        )
+    if not parsed.hostname:
+        raise ValueError("APP_URL must include a valid hostname.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("APP_URL must not contain embedded credentials.")
+    if parsed.params or parsed.query or parsed.fragment:
+        raise ValueError("APP_URL must not include params, query, or fragments.")
+
+    # Triggers ValueError if an out-of-range or non-numeric port was provided.
+    _ = parsed.port
+
+    clean_path = parsed.path.rstrip("/")
+    return f"{parsed.scheme}://{parsed.netloc}{clean_path}"
 
 
 def parse_reasoning_engine_resource(resource_name: str) -> tuple[str, str, str]:
@@ -56,7 +88,7 @@ def derive_agent_engine_app_url(resource_name: str) -> str:
     project, location, engine_id = parse_reasoning_engine_resource(resource_name)
     raw = (
         f"https://{location}-aiplatform.googleapis.com/reasoningEngines/v1/"
-        f"projects/{project}/locations/{location}/reasoningEngines/{engine_id}"
+        f"projects/{project}/locations/{location}/reasoningEngines/{engine_id}/api"
     )
     return sanitize_app_url(raw)
 

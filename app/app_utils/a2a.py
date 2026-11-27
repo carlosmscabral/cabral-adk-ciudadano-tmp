@@ -112,7 +112,7 @@ def _discover_agent_engine_app_url() -> str | None:
 
     discovered = (
         f"https://{location}-aiplatform.googleapis.com/reasoningEngines/v1/"
-        f"projects/{project}/locations/{location}/reasoningEngines/{engine_id}"
+        f"projects/{project}/locations/{location}/reasoningEngines/{engine_id}/api"
     )
     return sanitize_app_url(discovered)
 

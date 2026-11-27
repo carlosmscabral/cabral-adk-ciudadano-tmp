@@ -43,28 +43,28 @@ _SAFE_ENGINE_ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
 def sanitize_app_url(raw_url: str) -> str:
     """Validates and normalizes APP_URL before advertising it on the dynamic AgentCard."""
     if not isinstance(raw_url, str):
-        raise ValueError("APP_URL debe ser una cadena de texto HTTP o HTTPS válida.")
+        raise ValueError("APP_URL must be a valid HTTP or HTTPS URL string.")
     cleaned = raw_url.strip()
     if not cleaned:
-        raise ValueError("APP_URL no puede estar vacío.")
+        raise ValueError("APP_URL cannot be empty.")
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
-        raise ValueError("APP_URL contiene caracteres de control no permitidos.")
+        raise ValueError("APP_URL contains disallowed control characters.")
     if any(ch.isspace() for ch in cleaned) or "\\" in cleaned:
-        raise ValueError("APP_URL no debe contener espacios internos ni barras invertidas.")
+        raise ValueError("APP_URL must not contain internal whitespace or backslashes.")
     if "?" in cleaned or "#" in cleaned:
-        raise ValueError("APP_URL no debe incluir parámetros de consulta ni fragmentos.")
+        raise ValueError("APP_URL must not include query parameters or fragments.")
 
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https"):
         raise ValueError(
-            f"APP_URL debe utilizar el esquema http o https, recibido: {parsed.scheme!r}."
+            f"APP_URL must use http or https scheme, got: {parsed.scheme!r}."
         )
     if not parsed.hostname:
-        raise ValueError("APP_URL debe incluir un nombre de host válido.")
+        raise ValueError("APP_URL must include a valid hostname.")
     if parsed.username is not None or parsed.password is not None:
-        raise ValueError("APP_URL no debe contener credenciales embebidas.")
+        raise ValueError("APP_URL must not contain embedded credentials.")
     if parsed.params or parsed.query or parsed.fragment:
-        raise ValueError("APP_URL no debe incluir parámetros, query ni fragmentos.")
+        raise ValueError("APP_URL must not include params, query, or fragments.")
 
     # Triggers ValueError if an out-of-range or non-numeric port was provided.
     _ = parsed.port
@@ -112,7 +112,7 @@ def _discover_agent_engine_app_url() -> str | None:
 
     discovered = (
         f"https://{location}-aiplatform.googleapis.com/reasoningEngines/v1/"
-        f"projects/{project}/locations/{location}/reasoningEngines/{engine_id}"
+        f"projects/{project}/locations/{location}/reasoningEngines/{engine_id}/api"
     )
     return sanitize_app_url(discovered)
 
@@ -156,7 +156,7 @@ def _default_capabilities() -> AgentCapabilities:
         extensions=[
             AgentExtension(
                 uri=_ADK_AGENT_EXECUTOR_EXTENSION_URI,
-                description="Capacidad de ejecución nativa del agente ADK.",
+                description="Ability to use the new agent executor implementation",
             ),
         ],
     )

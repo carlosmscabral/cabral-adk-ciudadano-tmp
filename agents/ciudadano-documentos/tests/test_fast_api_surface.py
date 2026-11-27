@@ -147,10 +147,13 @@ def test_resolve_app_url_self_discovers_agent_engine_and_rejects_spaces_backslas
     monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "1948074295041196032")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "427709713022")
     monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
-    assert resolve_app_url() == (
+    discovered = resolve_app_url()
+    expected_app_url = (
         "https://us-central1-aiplatform.googleapis.com/reasoningEngines/v1/"
-        "projects/427709713022/locations/us-central1/reasoningEngines/1948074295041196032"
+        "projects/427709713022/locations/us-central1/reasoningEngines/1948074295041196032/api"
     )
+    assert discovered == expected_app_url
+    assert f"{discovered}/a2a/app" == f"{expected_app_url}/a2a/app"
 
     monkeypatch.setenv("APP_URL", "https://override.example.invalid/")
     assert resolve_app_url() == "https://override.example.invalid"
