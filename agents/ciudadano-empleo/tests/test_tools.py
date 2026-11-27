@@ -306,6 +306,26 @@ def test_inscribir_curso_capacitacion_validation_errors() -> None:
         assert res["codigo_error"] == "REFERENCIA_INVALIDA"
 
 
+def test_inscribir_curso_invalid_code_error_includes_course_names_and_stop_guidance_eval_01() -> None:
+    """Kaizen EVAL-01: CURSO_NO_VALIDO payload includes course names and docstring forbids redundant lookup."""
+    bad_course = inscribir_curso_capacitacion("CUR-XYZ-99", "Virtual", "CIUDADANO-DEMO")
+    assert bad_course["estado"] == "error"
+    assert bad_course["codigo_error"] == "CURSO_NO_VALIDO"
+    assert bad_course["codigos_curso_disponibles"] == list(CODIGOS_CURSO_DISPONIBLES)
+    for expected_fragment in (
+        "CUR-WEB-01 (Desarrollo Web Inicial)",
+        "CUR-ELE-02 (Instalaciones Eléctricas Domiciliarias)",
+        "CUR-DIG-03 (Atención al Cliente Digital)",
+        "CUR-ADM-04 (Administración Contable Básica)",
+    ):
+        assert expected_fragment in bad_course["mensaje"]
+
+    inscribir_doc = inscribir_curso_capacitacion.__doc__ or ""
+    assert "CURSO_NO_VALIDO" in inscribir_doc
+    assert "sin invocar" in inscribir_doc.lower()
+    assert "consultar_cursos_capacitacion" in inscribir_doc
+
+
 def test_inscribir_curso_rejects_pii_cbu_iban_tax_ids_and_names() -> None:
     """Verifies active Zero-PII guard using dynamically constructed inputs."""
     # Construct PII-shaped inputs dynamically so zero raw PII literals appear in source files.

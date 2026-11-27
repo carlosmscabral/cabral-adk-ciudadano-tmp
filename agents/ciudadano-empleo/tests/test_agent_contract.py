@@ -132,3 +132,14 @@ def test_prompts_enforce_spanish_tool_grounding_and_zero_pii_guardrails() -> Non
         "consultar_estado_postulacion_laboral",
     ):
         assert tool_name in SYSTEM_INSTRUCTION
+
+
+def test_prompts_enforce_stop_after_error_rule_eval_01() -> None:
+    """Kaizen EVAL-01: SYSTEM_INSTRUCTION enforces stop-after-error without extra tool calls."""
+    from app.prompts import SYSTEM_INSTRUCTION
+
+    assert "CURSO_NO_VALIDO" in SYSTEM_INSTRUCTION
+    lower_instr = SYSTEM_INSTRUCTION.lower()
+    assert "parada tras error" in lower_instr
+    assert "sin llamar a `consultar_cursos_capacitacion`" in lower_instr
+    assert "en ese mismo turno" in lower_instr

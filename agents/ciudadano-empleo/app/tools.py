@@ -498,13 +498,19 @@ def _error_modalidad_laboral_no_reconocida() -> dict[str, Any]:
 
 def _error_curso_no_valido() -> dict[str, Any]:
     """Builds the standard Spanish error payload for invalid course codes."""
+    cursos_etiquetados = [
+        f"{codigo} ({CURSOS_CAPACITACION_CATALOGO[codigo]['nombre']})"
+        for codigo in CODIGOS_CURSO_DISPONIBLES
+    ]
+    resumen_cursos = (
+        ", ".join(cursos_etiquetados[:-1]) + f" y {cursos_etiquetados[-1]}"
+    )
     return {
         "estado": "error",
         "codigo_error": "CURSO_NO_VALIDO",
         "mensaje": (
             "El código de curso indicado no existe en el catálogo vigente. "
-            "Seleccione uno de los códigos disponibles: CUR-WEB-01, CUR-ELE-02, "
-            "CUR-DIG-03 o CUR-ADM-04."
+            f"Seleccione uno de los códigos disponibles: {resumen_cursos}."
         ),
         "codigos_curso_disponibles": list(CODIGOS_CURSO_DISPONIBLES),
     }
@@ -723,7 +729,12 @@ def inscribir_curso_capacitacion(
 
     Returns:
         Diccionario en español con la confirmación determinista CAP-20261201-XXXX
-        o un error estructurado.
+        o un error estructurado. Cuando `estado` sea "error" (por ejemplo,
+        `CURSO_NO_VALIDO` o `MODALIDAD_NO_DISPONIBLE_PARA_CURSO`), la respuesta ya
+        contiene los códigos y nombres de cursos válidos o las modalidades
+        habilitadas; responda directamente en español sin invocar
+        `consultar_cursos_capacitacion` ni otra herramienta adicional en el mismo
+        turno, salvo que el ciudadano solicite explícitamente detalles del catálogo.
     """
     if not isinstance(codigo_curso, str):
         return _error_curso_no_valido()
