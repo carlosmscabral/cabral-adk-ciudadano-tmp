@@ -4,14 +4,23 @@
 Discovers the root ADR-014 scaffold and every independent ADK agent under `agents/<slug>/`
 and verifies:
 1. AI instruction file parity (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` byte-identical).
-2. Modular ADK package layout and `app/agent.py` <= 250 lines.
-3. Non-root Dockerfile contract (final `USER appuser`, `uvicorn app.fast_api_app:app`,
-   and zero static credentials or embedded GCP service account keys).
-4. Gemini Enterprise `ge_manifest.json` schema validation via `/opt/adk-factory/ge_export.py`
-   (with built-in schema validation fallback when running outside the factory container) and
-   `export_mode == "agent_engine"` for all `agents/<slug>/` agents.
-5. Isolated offline `pytest -q` execution per agent (`cwd=agent_dir`, scrubbed credentials,
-   clean `PYTHONPATH` to prevent `app` module collisions in `sys.modules`).
+2. Modular ADK package layout, symlink/prohibited-file guards (no `deployment/terraform/`,
+   no static `agent.json`, no `.factory/verdicts/`, no symlinks), and `app/agent.py` <= 250 lines.
+3. Non-root Dockerfile contract (final `USER appuser` with non-root GID, last `CMD`/`ENTRYPOINT`
+   invoking `uvicorn app.fast_api_app:app`, read-only `/code` without `chown /code`, and zero
+   static credentials or embedded GCP service account keys).
+4. Static `EVAL-01`/`EVAL-02`/`EVAL-03` prompt & docstring hygiene checks (zero `{`/`}` template
+   braces in `SYSTEM_INSTRUCTION`/`AGENT_DESCRIPTION`, evalset tool/canonical-argument parity with
+   `app/tools.py`, and explicit zero-tool PII refusal, stop-after-error, and always-invoke rules).
+5. Per-agent static Zero-PII and zero-secret scan across `app/`, `tests/`, `evals/`,
+   `ge_manifest.json`, and `README.md`.
+6. `pyproject.toml` pytest config hygiene (no unused `asyncio_default_fixture_loop_scope`
+   causing `PytestConfigWarning`).
+7. Gemini Enterprise `ge_manifest.json` schema validation via `/opt/adk-factory/ge_export.py`
+   under a credential-scrubbed offline environment (with built-in schema validation fallback)
+   and `export_mode == "agent_engine"` for all `agents/<slug>/` agents.
+8. Isolated offline `pytest -q -W error::pytest.PytestConfigWarning` execution per agent
+   (`cwd=agent_dir`, scrubbed credentials, clean `PYTHONPATH`).
 """
 from __future__ import annotations
 
@@ -25,6 +34,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from typing import Any
 
 MAX_AGENT_PY_LINES = 250
@@ -53,6 +63,21 @@ REQUIRED_DIRS = (
     "evals",
 )
 
+SKIP_WALK_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        ".scion",
+        ".agents",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".adk",
+        ".google-agents-cli",
+        "__pycache__",
+        "dist",
+    }
+)
+
 PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{4,30}$")
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 APP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,80}$")
@@ -66,31 +91,22 @@ AUTH_RESOURCE_RE = re.compile(
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 VALID_GE_LOCATIONS = ("global", "us", "eu")
 
+_PRIV_KEY_RE = re.compile(
+    r"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE " + r"KEY-----"
+)
+_SA_JSON_RE = re.compile(r'"type"\s*:\s*"service_' + r'account"')
+_GAC_ENV_RE = re.compile(r"\bGOOGLE_APPLICATION_" + r"CREDENTIALS\b")
+_GOOGLE_API_KEY_RE = re.compile(r"\bAI" + r"za[0-9A-Za-z\-_]{35}\b")
+_OAUTH_TOKEN_RE = re.compile(r"\bya" + r"29\.[0-9A-Za-z\-_]+\b")
+_GH_TOKEN_RE = re.compile(r"\bgh" + r"[po]_[0-9A-Za-z]{36}\b")
+
 DOCKERFILE_CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "private_key_block",
-        re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----"),
-    ),
-    (
-        "embedded_service_account_json",
-        re.compile(r'"type"\s*:\s*"service_account"'),
-    ),
-    (
-        "google_application_credentials",
-        re.compile(r"\bGOOGLE_APPLICATION_CREDENTIALS\b"),
-    ),
-    (
-        "google_api_key",
-        re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b"),
-    ),
-    (
-        "google_oauth_token",
-        re.compile(r"\bya29\.[0-9A-Za-z\-_]+\b"),
-    ),
-    (
-        "github_token",
-        re.compile(r"\bgh[po]_[0-9A-Za-z]{36}\b"),
-    ),
+    ("private_key_block", _PRIV_KEY_RE),
+    ("embedded_service_account_json", _SA_JSON_RE),
+    ("google_application_credentials", _GAC_ENV_RE),
+    ("google_api_key", _GOOGLE_API_KEY_RE),
+    ("google_oauth_token", _OAUTH_TOKEN_RE),
+    ("github_token", _GH_TOKEN_RE),
     (
         "copied_credential_json",
         re.compile(
@@ -100,8 +116,66 @@ DOCKERFILE_CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
+STATIC_PII_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("cpf", re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")),
+    ("credit_card", re.compile(r"\b(?:\d{4}[-\s]?){3}\d{4}\b")),
+    ("email", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
+    ("bearer_token", re.compile(r"Bearer\s+[A-Za-z0-9._-]{20,}")),
+    ("google_api_key", _GOOGLE_API_KEY_RE),
+    ("private_key_block", _PRIV_KEY_RE),
+    ("embedded_service_account_json", _SA_JSON_RE),
+)
+
+README_FACTORY_SA_EMAIL_RE = re.compile(
+    r"^adk-fac-[a-z0-9-]+@[a-z][a-z0-9-]{4,30}\.iam\.gserviceaccount\.com$"
+)
+
 UVICORN_SHELL_RE = re.compile(r"\buvicorn\s+app\.fast_api_app:app\b")
 UVICORN_EXEC_RE = re.compile(r'"uvicorn"\s*,\s*"app\.fast_api_app:app"')
+CHOWN_CODE_RE = re.compile(r"\bchown\b[^\n]*\s/code(?:/|\b)")
+
+# EVAL-01 / EVAL-02 / EVAL-03 prompt hygiene patterns
+_EVAL_01_ZERO_TOOL_PII_RE = re.compile(
+    r"sin\s+(?:llamar|invocar)\s+(?:(?:a\s+)?ninguna\s+herramienta|herramientas)",
+    re.IGNORECASE,
+)
+_EVAL_02_STATE_ERROR_RE = re.compile(r"estado[^\n.]*error", re.IGNORECASE)
+_EVAL_02_STOP_SECOND_CALL_RE = re.compile(
+    r"sin\s+realizar\s+(?:una\s+)?segunda\s+llamada"
+    r"|no\s+invoques\s+(?:otra|una\s+segunda)\s+herramienta"
+    r"|sin\s+(?:llamar|invocar)[^\n.]*adicional"
+    r"|no\s+realices\s+(?:una\s+)?segunda\s+llamada"
+    r"|no\s+llames\s+a\s+otra\s+herramienta",
+    re.IGNORECASE,
+)
+_EVAL_03_ALWAYS_INVOKE_RE = re.compile(
+    r"debes\s+invocar\s+igualmente|invoca\s+siempre|invocar\s+siempre|validaci[oó]n\s+determinista",
+    re.IGNORECASE,
+)
+
+# Evalset argument exemption patterns (IDs, dates, times, synthetic refs, negative cases)
+_SYNTHETIC_ID_RE = re.compile(r"^[A-Z]{2,5}-\d{4}$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_HHMM_TIME_RE = re.compile(r"^\d{2}:\d{2}$")
+_SYNTHETIC_REF_PREFIX_RE = re.compile(
+    r"^(?:CIUDADANO|ESTUDIANTE|POSTULANTE|FAMILIA|ALUMNO|TRABAJADOR|DEMO|TEST|REF)-",
+    re.IGNORECASE,
+)
+_NEGATIVE_CASE_KEYWORDS = (
+    "invalido",
+    "invalida",
+    "desconocido",
+    "desconocida",
+    "no_reconocido",
+    "no_reconocida",
+    "no_encontrado",
+    "no_encontrada",
+    "error",
+    "inexistente",
+    "rechazo",
+    "pii",
+    "emergencia",
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -140,14 +214,16 @@ class ValidationReport:
 
 
 def discover_agent_targets(repo_root: pathlib.Path) -> list[AgentTarget]:
-    """Discovers the root scaffold and every non-hidden directory under `agents/<slug>/`."""
+    """Discovers the root scaffold and every non-hidden, non-symlink dir under `agents/<slug>/`."""
     resolved_root = repo_root.resolve()
     targets: list[AgentTarget] = [
         AgentTarget(name="root", path=resolved_root, is_root=True, slug=None)
     ]
     agents_dir = resolved_root / "agents"
-    if agents_dir.is_dir():
+    if agents_dir.is_dir() and not agents_dir.is_symlink():
         for entry in sorted(agents_dir.iterdir(), key=lambda p: p.name):
+            if entry.is_symlink():
+                continue
             if not entry.is_dir():
                 continue
             if entry.name.startswith(".") or entry.name == "__pycache__":
@@ -220,6 +296,329 @@ def validate_agent_structure(target: AgentTarget) -> list[str]:
     return errors
 
 
+def validate_prohibited_files_and_symlinks(target: AgentTarget) -> list[str]:
+    """Enforces ADR-014 prohibited files (`deployment/terraform/`, `agent.json`, `.factory/verdicts/`) and no symlinks."""
+    errors: list[str] = []
+    prefix = f"[{target.name}]"
+
+    terraform_path = target.path / "deployment" / "terraform"
+    if terraform_path.exists() or terraform_path.is_symlink():
+        errors.append(
+            f"{prefix} Forbidden ADR-014 path present: deployment/terraform/ (Stage 01 owns Terraform)."
+        )
+
+    if target.is_root:
+        verdicts_dir = target.path / ".factory" / "verdicts"
+        if verdicts_dir.exists() or verdicts_dir.is_symlink():
+            errors.append(
+                f"{prefix} Forbidden committed path present: .factory/verdicts/ (must not be committed)."
+            )
+
+    # Walk target tree once (without following symlinks) to detect symlinks and static agent.json.
+    skip_dirs = set(SKIP_WALK_DIRS)
+    if target.is_root:
+        skip_dirs.add("agents")
+
+    for dirpath, dirnames, filenames in os.walk(target.path, followlinks=False):
+        current_dir = pathlib.Path(dirpath)
+        kept_dirnames: list[str] = []
+        for dirname in sorted(dirnames):
+            if dirname in skip_dirs:
+                continue
+            entry = current_dir / dirname
+            if entry.is_symlink():
+                rel = entry.relative_to(target.path)
+                errors.append(f"{prefix} Forbidden symlink detected (ADR-014): {rel}")
+                continue
+            kept_dirnames.append(dirname)
+        dirnames[:] = kept_dirnames
+
+        for filename in sorted(filenames):
+            entry = current_dir / filename
+            rel = entry.relative_to(target.path)
+            if entry.is_symlink():
+                errors.append(f"{prefix} Forbidden symlink detected (ADR-014): {rel}")
+                continue
+            if filename == "agent.json":
+                errors.append(
+                    f"{prefix} Forbidden static A2A card detected (ADR-014): {rel} (use dynamic A2A)."
+                )
+
+    return errors
+
+
+def _extract_string_assignments(source: str, filename: str) -> tuple[dict[str, str], list[str]]:
+    """Parses module-level string constant assignments via AST."""
+    try:
+        tree = ast.parse(source, filename=filename)
+    except SyntaxError as exc:
+        return {}, [f"Syntax error in {filename}: {exc}"]
+
+    values: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        values[tgt.id] = node.value.value
+        elif isinstance(node, ast.AnnAssign):
+            if (
+                isinstance(node.target, ast.Name)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
+                values[node.target.id] = node.value.value
+    return values, []
+
+
+def _extract_public_tool_docstrings(source: str, filename: str) -> tuple[dict[str, str], list[str]]:
+    """Parses top-level public functions and their docstrings from `app/tools.py`."""
+    try:
+        tree = ast.parse(source, filename=filename)
+    except SyntaxError as exc:
+        return {}, [f"Syntax error in {filename}: {exc}"]
+
+    tools: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
+            tools[node.name] = ast.get_docstring(node) or ""
+    return tools, []
+
+
+def _canonical_arg_contradicts_docstring(arg_val: str, docstring: str) -> bool:
+    """Returns True when `arg_val` is absent or only appears embedded inside a longer prefixed quoted alias."""
+    if arg_val not in docstring:
+        return True
+
+    # If the exact value appears as a standalone quoted literal ("<val>" or '<val>' or `<val>`), it is unambiguous.
+    escaped = re.escape(arg_val)
+    if re.search(rf"""["'`]{escaped}["'`]""", docstring):
+        return False
+
+    # Otherwise check whether every occurrence is preceded by a word inside quotes (e.g., "Beca Universitaria" for "Universitaria").
+    quoted_matches = re.findall(rf"""(["'`])([^"'`]*{escaped}[^"'`]*)\1""", docstring)
+    if quoted_matches and all(
+        m[1].strip() != arg_val and re.search(rf"\w+\s+{escaped}\b", m[1])
+        for m in quoted_matches
+    ):
+        return True
+    return False
+
+
+def validate_prompts_and_eval_contracts(target: AgentTarget) -> list[str]:
+    """Static EVAL-01/02/03 prompt & docstring hygiene checks for root and `agents/<slug>/`."""
+    errors: list[str] = []
+    prefix = f"[{target.name}]"
+
+    prompts_path = target.path / "app" / "prompts.py"
+    if prompts_path.is_file():
+        prompt_vars, parse_errs = _extract_string_assignments(
+            prompts_path.read_text(encoding="utf-8"), str(prompts_path)
+        )
+        for err in parse_errs:
+            errors.append(f"{prefix} {err}")
+
+        if not parse_errs:
+            system_instruction = prompt_vars.get("SYSTEM_INSTRUCTION")
+            agent_description = prompt_vars.get("AGENT_DESCRIPTION")
+
+            if not system_instruction:
+                errors.append(
+                    f"{prefix} app/prompts.py missing non-empty string constant SYSTEM_INSTRUCTION."
+                )
+            else:
+                if "{" in system_instruction or "}" in system_instruction:
+                    errors.append(
+                        f"{prefix} app/prompts.py SYSTEM_INSTRUCTION must not contain '{{' or '}}' template braces."
+                    )
+
+            if agent_description is not None and (
+                "{" in agent_description or "}" in agent_description
+            ):
+                errors.append(
+                    f"{prefix} app/prompts.py AGENT_DESCRIPTION must not contain '{{' or '}}' template braces."
+                )
+
+            if not target.is_root and system_instruction:
+                if not _EVAL_01_ZERO_TOOL_PII_RE.search(system_instruction):
+                    errors.append(
+                        f"{prefix} EVAL-01 prompt hygiene: SYSTEM_INSTRUCTION must encode zero-tool PII refusal "
+                        "(e.g., 'sin llamar a ninguna herramienta' / 'sin invocar herramientas')."
+                    )
+                if not (
+                    _EVAL_02_STATE_ERROR_RE.search(system_instruction)
+                    and _EVAL_02_STOP_SECOND_CALL_RE.search(system_instruction)
+                ):
+                    errors.append(
+                        f"{prefix} EVAL-02 prompt hygiene: SYSTEM_INSTRUCTION must encode stop-after-error rule "
+                        "('estado'...'error' + no redundant second tool call)."
+                    )
+                if not _EVAL_03_ALWAYS_INVOKE_RE.search(system_instruction):
+                    errors.append(
+                        f"{prefix} EVAL-03 prompt hygiene: SYSTEM_INSTRUCTION must encode always-invoke deterministic "
+                        "validation rule ('debes invocar igualmente' / 'invoca siempre' / 'validación determinista')."
+                    )
+
+    tools_path = target.path / "app" / "tools.py"
+    evals_synthetic_dir = target.path / "evals" / "synthetic"
+    if tools_path.is_file() and evals_synthetic_dir.is_dir():
+        public_tools, tool_parse_errs = _extract_public_tool_docstrings(
+            tools_path.read_text(encoding="utf-8"), str(tools_path)
+        )
+        for err in tool_parse_errs:
+            errors.append(f"{prefix} {err}")
+
+        if not tool_parse_errs:
+            for evalset_file in sorted(evals_synthetic_dir.glob("*.evalset.json")):
+                try:
+                    data = json.loads(evalset_file.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    errors.append(
+                        f"{prefix} Invalid JSON in {evalset_file.relative_to(target.path)}: {exc}"
+                    )
+                    continue
+
+                eval_cases = data.get("eval_cases") if isinstance(data, dict) else None
+                if not isinstance(eval_cases, list):
+                    continue
+
+                for case in eval_cases:
+                    if not isinstance(case, dict):
+                        continue
+                    case_id = str(case.get("eval_id") or "")
+                    is_negative_case = any(
+                        kw in case_id.lower() for kw in _NEGATIVE_CASE_KEYWORDS
+                    )
+                    for turn in case.get("conversation") or []:
+                        if not isinstance(turn, dict):
+                            continue
+                        inter = turn.get("intermediate_data") or {}
+                        tool_uses = inter.get("tool_uses") if isinstance(inter, dict) else None
+                        if not isinstance(tool_uses, list):
+                            continue
+                        for tool_use in tool_uses:
+                            if not isinstance(tool_use, dict):
+                                continue
+                            tool_name = tool_use.get("name")
+                            if not isinstance(tool_name, str) or tool_name not in public_tools:
+                                errors.append(
+                                    f"{prefix} EVAL-01 parity: eval case '{case_id}' references unknown "
+                                    f"tool {tool_name!r} not exported in app/tools.py."
+                                )
+                                continue
+                            docstring = public_tools[tool_name]
+                            if not docstring.strip():
+                                errors.append(
+                                    f"{prefix} EVAL-01 parity: exported tool '{tool_name}' in app/tools.py "
+                                    "must have a non-empty docstring."
+                                )
+                                continue
+
+                            if target.is_root or is_negative_case:
+                                continue
+
+                            args = tool_use.get("args") or {}
+                            if not isinstance(args, dict):
+                                continue
+                            for arg_name, arg_val in args.items():
+                                if not isinstance(arg_val, str) or not arg_val.strip():
+                                    continue
+                                if (
+                                    _SYNTHETIC_ID_RE.match(arg_val)
+                                    or _ISO_DATE_RE.match(arg_val)
+                                    or _HHMM_TIME_RE.match(arg_val)
+                                    or _SYNTHETIC_REF_PREFIX_RE.match(arg_val)
+                                    or len(arg_val) > 40
+                                ):
+                                    continue
+                                if _canonical_arg_contradicts_docstring(arg_val, docstring):
+                                    errors.append(
+                                        f"{prefix} EVAL-01 docstring parity: eval case '{case_id}' calls "
+                                        f"{tool_name}({arg_name}={arg_val!r}), but canonical value {arg_val!r} "
+                                        "is missing or contradicted in app/tools.py docstring."
+                                    )
+
+    return errors
+
+
+def validate_no_pii_or_secrets(target: AgentTarget) -> list[str]:
+    """Static Zero-PII and zero-secret scan across `app/`, `tests/`, `evals/`, `ge_manifest.json`, `README.md`."""
+    errors: list[str] = []
+    prefix = f"[{target.name}]"
+
+    files_to_scan: list[pathlib.Path] = []
+    for rel_file in ("ge_manifest.json", "README.md"):
+        candidate = target.path / rel_file
+        if candidate.is_file() and not candidate.is_symlink():
+            files_to_scan.append(candidate)
+
+    for rel_dir in ("app", "tests", "evals"):
+        base_dir = target.path / rel_dir
+        if not base_dir.is_dir() or base_dir.is_symlink():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base_dir, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS)
+            for fname in sorted(filenames):
+                if fname.endswith(".pyc"):
+                    continue
+                fpath = pathlib.Path(dirpath) / fname
+                if fpath.is_file() and not fpath.is_symlink():
+                    files_to_scan.append(fpath)
+
+    for file_path in files_to_scan:
+        rel_path = file_path.relative_to(target.path)
+        is_readme = str(rel_path) == "README.md"
+        text = file_path.read_text(encoding="utf-8", errors="ignore")
+        for rule_name, pattern in STATIC_PII_SECRET_PATTERNS:
+            for match in pattern.finditer(text):
+                matched = match.group(0)
+                if (
+                    rule_name == "email"
+                    and is_readme
+                    and README_FACTORY_SA_EMAIL_RE.match(matched)
+                ):
+                    continue
+                errors.append(
+                    f"{prefix} Static Zero-PII/secret violation in {rel_path}: matched '{rule_name}'."
+                )
+                break
+
+    return errors
+
+
+def validate_pyproject_hygiene(target: AgentTarget) -> list[str]:
+    """Verifies `pyproject.toml` is valid TOML and has no unused pytest-asyncio loop-scope warning config."""
+    errors: list[str] = []
+    prefix = f"[{target.name}]"
+    pyproject_path = target.path / "pyproject.toml"
+    if not pyproject_path.is_file():
+        return errors
+
+    try:
+        data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return [f"{prefix} Invalid pyproject.toml: {exc}"]
+
+    pytest_opts = (data.get("tool") or {}).get("pytest", {}).get("ini_options", {})
+    if isinstance(pytest_opts, dict) and "asyncio_default_fixture_loop_scope" in pytest_opts:
+        # Only allow asyncio_default_fixture_loop_scope if the test suite actually uses pytest-asyncio.
+        uses_pytest_asyncio = False
+        tests_dir = target.path / "tests"
+        if tests_dir.is_dir():
+            for test_file in tests_dir.rglob("*.py"):
+                content = test_file.read_text(encoding="utf-8", errors="ignore")
+                if "pytest.mark.asyncio" in content or "pytest_asyncio" in content:
+                    uses_pytest_asyncio = True
+                    break
+        if not uses_pytest_asyncio:
+            errors.append(
+                f"{prefix} pyproject.toml sets unused 'asyncio_default_fixture_loop_scope' "
+                "(triggers PytestConfigWarning when pytest-asyncio is not installed)."
+            )
+
+    return errors
+
+
 def _parse_dockerfile_instructions(raw_text: str) -> list[str]:
     """Parses logical Dockerfile instructions, joining backslash continuations and skipping comments."""
     instructions: list[str] = []
@@ -245,7 +644,7 @@ def _parse_dockerfile_instructions(raw_text: str) -> list[str]:
 
 
 def validate_dockerfile(dockerfile_path: pathlib.Path) -> list[str]:
-    """Verifies final stage non-root `USER appuser`, `uvicorn app.fast_api_app:app`, and zero static creds."""
+    """Verifies final stage non-root `USER appuser`, last `CMD`/`ENTRYPOINT`, no `chown /code`, and zero static creds."""
     if not dockerfile_path.is_file():
         return [f"Missing Dockerfile: {dockerfile_path}"]
 
@@ -275,35 +674,63 @@ def validate_dockerfile(dockerfile_path: pathlib.Path) -> list[str]:
             )
         else:
             final_user = users[-1]
-            user_part = final_user.split(":", 1)[0].strip()
             if "$" in final_user:
                 errors.append(
                     f"Final Dockerfile USER '{final_user}' must be literal 'appuser', not a variable."
                 )
-            elif user_part.lower() in ("root", "0", ""):
-                errors.append(
-                    f"Final Dockerfile stage must end with non-root USER 'appuser', got '{final_user}'."
-                )
-            elif user_part != "appuser":
-                errors.append(
-                    f"Final Dockerfile stage must end with USER 'appuser', got '{final_user}'."
-                )
+            else:
+                parts = final_user.split(":", 1)
+                user_part = parts[0].strip()
+                group_part = parts[1].strip() if len(parts) == 2 else None
+                if user_part.lower() in ("root", "0", ""):
+                    errors.append(
+                        f"Final Dockerfile stage must end with non-root USER 'appuser', got '{final_user}'."
+                    )
+                elif user_part != "appuser":
+                    errors.append(
+                        f"Final Dockerfile stage must end with USER 'appuser', got '{final_user}'."
+                    )
+                elif group_part is not None and group_part.lower() in ("root", "0", ""):
+                    errors.append(
+                        f"Final Dockerfile USER '{final_user}' must not use root/0 GID."
+                    )
 
-        cmd_lines = [
+        # Inspect only the LAST ENTRYPOINT and LAST CMD in the final stage (prevents multi-CMD shadowing).
+        entrypoints = [
             instr
             for instr in final_stage
-            if instr.upper().startswith(("CMD ", "CMD[", "ENTRYPOINT ", "ENTRYPOINT["))
+            if instr.upper().startswith(("ENTRYPOINT ", "ENTRYPOINT["))
         ]
-        if not cmd_lines:
+        cmds = [
+            instr
+            for instr in final_stage
+            if instr.upper().startswith(("CMD ", "CMD["))
+        ]
+        effective_launch: list[str] = []
+        if entrypoints:
+            effective_launch.append(entrypoints[-1])
+        if cmds:
+            effective_launch.append(cmds[-1])
+
+        if not effective_launch:
             errors.append("Final Dockerfile stage missing CMD or ENTRYPOINT instruction.")
         else:
-            cmd_blob = "\n".join(cmd_lines)
+            cmd_blob = "\n".join(effective_launch)
             if not (
                 UVICORN_SHELL_RE.search(cmd_blob) or UVICORN_EXEC_RE.search(cmd_blob)
             ):
                 errors.append(
                     "Final Dockerfile stage CMD/ENTRYPOINT must invoke `uvicorn app.fast_api_app:app`."
                 )
+
+        # Reject chown targeting /code so application code stays root-owned read-only for appuser.
+        for instr in final_stage:
+            if instr.upper().startswith("RUN ") and CHOWN_CODE_RE.search(instr):
+                errors.append(
+                    "Final Dockerfile stage must not run `chown` on `/code` "
+                    "(keep `/code` root-owned read-only with `chmod -R a+rX /code`)."
+                )
+                break
 
     non_comment_text = "\n".join(instructions)
     for pattern_name, pattern in DOCKERFILE_CREDENTIAL_PATTERNS:
@@ -479,6 +906,24 @@ def _validate_ge_manifest_builtin(spec: Any) -> list[str]:
     return errors
 
 
+def _scrubbed_offline_env(tmp_home: str, extra_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Builds a credential-scrubbed subprocess environment with clean PYTHONPATH."""
+    env: dict[str, str] = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": tmp_home,
+        "LANG": "C.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "GOOGLE_APPLICATION_CREDENTIALS": "/dev/null",
+        "GCE_METADATA_HOST": "127.0.0.1:1",
+    }
+    for passthrough in ("VIRTUAL_ENV", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+        if os.environ.get(passthrough):
+            env[passthrough] = os.environ[passthrough]
+    if extra_env:
+        env.update(extra_env)
+    return env
+
+
 def validate_ge_manifest(
     manifest_path: pathlib.Path,
     *,
@@ -508,13 +953,15 @@ def validate_ge_manifest(
         )
 
     if ge_export_script is not None and ge_export_script.is_file():
-        proc = subprocess.run(
-            [sys.executable, str(ge_export_script), "validate", "--manifest", str(manifest_path)],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(prefix="adk-ge-validate-") as tmp_home:
+            proc = subprocess.run(
+                [sys.executable, str(ge_export_script), "validate", "--manifest", str(manifest_path)],
+                env=_scrubbed_offline_env(tmp_home),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip() or f"exit code {proc.returncode}"
             errors.append(f"ge_export.py validate failed for {manifest_path}: {detail}")
@@ -532,24 +979,6 @@ def validate_ge_manifest(
     return errors, warnings
 
 
-def _scrubbed_offline_env(tmp_home: str, extra_env: dict[str, str] | None = None) -> dict[str, str]:
-    """Builds a credential-scrubbed subprocess environment with clean PYTHONPATH."""
-    env: dict[str, str] = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": tmp_home,
-        "LANG": "C.UTF-8",
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "GOOGLE_APPLICATION_CREDENTIALS": "/dev/null",
-        "GCE_METADATA_HOST": "127.0.0.1:1",
-    }
-    for passthrough in ("VIRTUAL_ENV", "SSL_CERT_FILE", "SSL_CERT_DIR"):
-        if os.environ.get(passthrough):
-            env[passthrough] = os.environ[passthrough]
-    if extra_env:
-        env.update(extra_env)
-    return env
-
-
 def run_isolated_pytest(
     target_dir: pathlib.Path,
     *,
@@ -565,7 +994,14 @@ def run_isolated_pytest(
         env = _scrubbed_offline_env(tmp_home, extra_env=extra_env)
         try:
             proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q"],
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-q",
+                    "-W",
+                    "error::pytest.PytestConfigWarning",
+                ],
                 cwd=str(target_dir),
                 env=env,
                 capture_output=True,
@@ -600,11 +1036,25 @@ def validate_monorepo(
 
     report.errors.extend(validate_ai_instruction_parity(resolved_root))
 
+    agents_dir = resolved_root / "agents"
+    if agents_dir.is_symlink():
+        report.errors.append("[root] Forbidden symlinked agents/ directory (ADR-014).")
+    elif agents_dir.is_dir():
+        for entry in sorted(agents_dir.iterdir(), key=lambda p: p.name):
+            if entry.is_symlink() and not entry.name.startswith("."):
+                report.errors.append(
+                    f"[agents/{entry.name}] Forbidden symlinked agent entry (ADR-014)."
+                )
+
     targets = discover_agent_targets(resolved_root)
     for target in targets:
         report.targets_checked.append(target.name)
 
         report.errors.extend(validate_agent_structure(target))
+        report.errors.extend(validate_prohibited_files_and_symlinks(target))
+        report.errors.extend(validate_prompts_and_eval_contracts(target))
+        report.errors.extend(validate_no_pii_or_secrets(target))
+        report.errors.extend(validate_pyproject_hygiene(target))
 
         dockerfile_path = target.path / "Dockerfile"
         if dockerfile_path.is_file():

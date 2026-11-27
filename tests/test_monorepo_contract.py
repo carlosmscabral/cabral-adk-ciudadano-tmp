@@ -13,12 +13,17 @@ from scripts.validate_monorepo import (
     DEFAULT_GE_EXPORT_SCRIPT,
     MAX_AGENT_PY_LINES,
     NESTED_VALIDATE_ENV,
+    AgentTarget,
     discover_agent_targets,
     main,
     validate_ai_instruction_parity,
     validate_dockerfile,
     validate_ge_manifest,
     validate_monorepo,
+    validate_no_pii_or_secrets,
+    validate_prohibited_files_and_symlinks,
+    validate_prompts_and_eval_contracts,
+    validate_pyproject_hygiene,
 )
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -106,10 +111,17 @@ def _write_agent_layout(
         f'AGENT_TOKEN = "{token}"\n', encoding="utf-8"
     )
     (base_dir / "app" / "prompts.py").write_text(
-        'SYSTEM_INSTRUCTION = "Synthetic agent instruction."\n', encoding="utf-8"
+        'AGENT_DESCRIPTION = "Asistente sintético de prueba."\n'
+        'SYSTEM_INSTRUCTION = (\n'
+        '    "Rechaza PII sin llamar a ninguna herramienta. "\n'
+        '    "Ante cualquier valor desconocido debes invocar igualmente la herramienta para validación determinista. "\n'
+        '    "Si una herramienta devuelve estado error, responde sin realizar una segunda llamada."\n'
+        ')\n',
+        encoding="utf-8",
     )
     (base_dir / "app" / "tools.py").write_text(
-        f'def whoami() -> str:\n    return "{token}"\n', encoding="utf-8"
+        f'def whoami() -> str:\n    """Returns the synthetic token."""\n    return "{token}"\n',
+        encoding="utf-8",
     )
     (base_dir / "app" / "fast_api_app.py").write_text(
         "app = object()\n", encoding="utf-8"
@@ -431,3 +443,192 @@ def test_cli_main_exit_codes_and_json_output(
     rc_fail = main(["--repo-root", str(repo), "--skip-root-pytest", "--skip-agent-pytest"])
     assert rc_fail == 1
     assert "MONOREPO L1 ERROR" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# KZ-2026-11-27-01 Hardened L1 Validator Unit Tests
+# ---------------------------------------------------------------------------
+
+
+def test_dockerfile_rejects_multi_cmd_shadowing_root_gid_and_chown_code(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Verifies hardened Dockerfile checks catch multi-CMD shadowing, :0/:root GIDs, and chown /code."""
+    cases = [
+        (
+            "FROM python:3.12-slim\n"
+            "USER appuser:0\n"
+            'CMD ["uvicorn", "app.fast_api_app:app"]\n',
+            "root/0 GID",
+        ),
+        (
+            "FROM python:3.12-slim\n"
+            "USER appuser:root\n"
+            'CMD ["uvicorn", "app.fast_api_app:app"]\n',
+            "root/0 GID",
+        ),
+        (
+            "FROM python:3.12-slim\n"
+            "USER appuser\n"
+            'CMD ["uvicorn", "app.fast_api_app:app"]\n'
+            'CMD ["python", "-m", "http.server"]\n',
+            "uvicorn app.fast_api_app:app",
+        ),
+        (
+            "FROM python:3.12-slim\n"
+            "RUN useradd --uid 1000 appuser && chown -R appuser:appuser /code\n"
+            "USER appuser\n"
+            'CMD ["uvicorn", "app.fast_api_app:app"]\n',
+            "chown",
+        ),
+    ]
+    for idx, (dockerfile_text, expected) in enumerate(cases):
+        df = tmp_path / f"Dockerfile.{idx}"
+        df.write_text(dockerfile_text, encoding="utf-8")
+        errs = validate_dockerfile(df)
+        assert errs, f"Expected failure for case {idx}"
+        assert any(expected in err for err in errs), errs
+
+    # chmod -R a+rX /code passes cleanly
+    good_df = tmp_path / "Dockerfile.good"
+    good_df.write_text(
+        "FROM python:3.12-slim\n"
+        "RUN useradd --uid 1000 appuser && chmod -R a+rX /code\n"
+        "USER appuser\n"
+        'CMD ["sh", "-c", "exec uvicorn app.fast_api_app:app --host 0.0.0.0 --port ${PORT:-8080}"]\n',
+        encoding="utf-8",
+    )
+    assert validate_dockerfile(good_df) == []
+
+
+def test_prompts_and_eval_contracts_detect_braces_eval_directives_and_docstring_parity(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Verifies Zero-Braces guard, EVAL-01/02/03 prompt rules, and evalset-to-docstring parity."""
+    repo = _create_synthetic_monorepo(tmp_path, agent_slugs=("alpha-agent",))
+    agent_dir = repo / "agents" / "alpha-agent"
+    target = AgentTarget(name="agents/alpha-agent", path=agent_dir, is_root=False, slug="alpha-agent")
+
+    # 1. Template braces in SYSTEM_INSTRUCTION fail closed
+    (agent_dir / "app" / "prompts.py").write_text(
+        'SYSTEM_INSTRUCTION = "Hola {usuario}. Sin llamar a ninguna herramienta. '
+        'Validación determinista. Si estado error, sin realizar una segunda llamada."\n',
+        encoding="utf-8",
+    )
+    errs_braces = validate_prompts_and_eval_contracts(target)
+    assert any("template braces" in e for e in errs_braces), errs_braces
+
+    # 2. Missing EVAL-01/02/03 directives fail closed
+    (agent_dir / "app" / "prompts.py").write_text(
+        'SYSTEM_INSTRUCTION = "Instrucción genérica sin reglas de evaluación."\n',
+        encoding="utf-8",
+    )
+    errs_eval = validate_prompts_and_eval_contracts(target)
+    joined = "\n".join(errs_eval)
+    assert "EVAL-01" in joined
+    assert "EVAL-02" in joined
+    assert "EVAL-03" in joined
+
+    # Restore compliant prompt and test evalset tool + canonical arg docstring parity
+    (agent_dir / "app" / "prompts.py").write_text(
+        'SYSTEM_INSTRUCTION = "Rechaza PII sin llamar a ninguna herramienta. '
+        'Debes invocar igualmente para validación determinista. '
+        'Si estado error responde sin realizar una segunda llamada."\n',
+        encoding="utf-8",
+    )
+    (agent_dir / "app" / "tools.py").write_text(
+        'def consultar_beca(nivel: str) -> dict:\n'
+        '    """Consulta becas disponibles ("Beca Universitaria")."""\n'
+        '    return {"nivel": nivel}\n',
+        encoding="utf-8",
+    )
+    evalset_path = agent_dir / "evals" / "synthetic" / "alpha.evalset.json"
+    evalset_path.write_text(
+        json.dumps(
+            {
+                "eval_set_id": "alpha_test",
+                "eval_cases": [
+                    {
+                        "eval_id": "beca_universitaria",
+                        "conversation": [
+                            {
+                                "intermediate_data": {
+                                    "tool_uses": [
+                                        {"name": "consultar_beca", "args": {"nivel": "Universitaria"}},
+                                        {"name": "tool_inexistente", "args": {}},
+                                    ]
+                                }
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    errs_parity = validate_prompts_and_eval_contracts(target)
+    joined_parity = "\n".join(errs_parity)
+    assert "tool_inexistente" in joined_parity
+    assert "Universitaria" in joined_parity
+
+
+def test_static_pii_scan_and_readme_factory_sa_allowlist(tmp_path: pathlib.Path) -> None:
+    """Verifies per-agent static Zero-PII/secret scan flags raw hits and allowlists factory SA in README."""
+    repo = _create_synthetic_monorepo(tmp_path, agent_slugs=("alpha-agent",))
+    agent_dir = repo / "agents" / "alpha-agent"
+    target = AgentTarget(name="agents/alpha-agent", path=agent_dir, is_root=False, slug="alpha-agent")
+
+    # Factory SA email in README.md is allowlisted
+    sa_email = "adk-fac-adk-runtime" + "@" + "cabral-adk-ciudadano.iam.gserviceaccount.com"
+    (agent_dir / "README.md").write_text(f"Runtime SA: `{sa_email}`\n", encoding="utf-8")
+    assert validate_no_pii_or_secrets(target) == []
+
+    # Personal email in README.md or evals/ fails closed
+    personal_email = "persona" + "@" + "ejemplo.invalid"
+    (agent_dir / "README.md").write_text(f"Contact: {personal_email}\n", encoding="utf-8")
+    errs_readme = validate_no_pii_or_secrets(target)
+    assert any("README.md" in e and "email" in e for e in errs_readme), errs_readme
+
+    # Synthetic Google API key in app/ fails closed
+    (agent_dir / "README.md").write_text("# Clean\n", encoding="utf-8")
+    fake_key = "AI" + "za" + ("A" * 35)
+    (agent_dir / "app" / "config.py").write_text(f'KEY = "{fake_key}"\n', encoding="utf-8")
+    errs_key = validate_no_pii_or_secrets(target)
+    assert any("google_api_key" in e for e in errs_key), errs_key
+
+
+def test_prohibited_files_symlinks_and_pyproject_hygiene(tmp_path: pathlib.Path) -> None:
+    """Verifies ADR-014 prohibited-file/symlink guards and unused pyproject loop-scope detection."""
+    repo = _create_synthetic_monorepo(tmp_path, agent_slugs=("alpha-agent",))
+    agent_dir = repo / "agents" / "alpha-agent"
+    root_target = AgentTarget(name="root", path=repo, is_root=True, slug=None)
+    agent_target = AgentTarget(name="agents/alpha-agent", path=agent_dir, is_root=False, slug="alpha-agent")
+
+    # Prohibited files: deployment/terraform/, static agent.json, .factory/verdicts/
+    (agent_dir / "deployment" / "terraform").mkdir(parents=True)
+    (agent_dir / "app" / "agent.json").write_text("{}\n", encoding="utf-8")
+    (repo / ".factory" / "verdicts").mkdir(parents=True)
+
+    agent_errs = validate_prohibited_files_and_symlinks(agent_target)
+    assert any("deployment/terraform/" in e for e in agent_errs), agent_errs
+    assert any("agent.json" in e for e in agent_errs), agent_errs
+
+    root_errs = validate_prohibited_files_and_symlinks(root_target)
+    assert any(".factory/verdicts/" in e for e in root_errs), root_errs
+
+    # Symlinked agent directory under agents/ is rejected by validate_monorepo and skipped by discover_agent_targets
+    (repo / "agents" / "sym-agent").symlink_to(agent_dir)
+    discovered_names = [t.name for t in discover_agent_targets(repo)]
+    assert "agents/sym-agent" not in discovered_names
+    report = validate_monorepo(repo, run_root_pytest=False, run_agent_pytest=False)
+    assert any("agents/sym-agent" in e and "symlink" in e.lower() for e in report.errors)
+
+    # Unused asyncio_default_fixture_loop_scope triggers pyproject hygiene failure
+    (agent_dir / "pyproject.toml").write_text(
+        '[project]\nname = "alpha"\nversion = "0.1.0"\n'
+        '[tool.pytest.ini_options]\npythonpath = "."\ntestpaths = ["tests"]\n'
+        'asyncio_default_fixture_loop_scope = "session"\n',
+        encoding="utf-8",
+    )
+    pp_errs = validate_pyproject_hygiene(agent_target)
+    assert any("asyncio_default_fixture_loop_scope" in e for e in pp_errs), pp_errs

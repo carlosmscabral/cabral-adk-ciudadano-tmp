@@ -16,6 +16,10 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
 _MIN_RUBRO_LEN = 3
 _MIN_RESUMEN_LEN = 8
 _PII_SCAN_MAX_CHARS = 512
@@ -624,6 +628,17 @@ def registrar_reclamo_consumidor(
         Diccionario en español con el código determinista REC-20261201-XXXX y la
         ventana estimada de audiencia, o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
+
     if not isinstance(categoria, str):
         return _error_categoria_no_reconocida()
     if _contiene_pii_real(categoria):
@@ -688,7 +703,7 @@ def registrar_reclamo_consumidor(
     ref_limpia = " ".join(referencia_ciudadano.strip().split())
     if _contiene_pii_real(ref_limpia):
         return _error_dato_personal_no_permitido()
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -747,6 +762,16 @@ def consultar_estado_reclamo(id_reclamo: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_reclamo):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_reclamo.strip().upper()
     if not _RECLAMO_ID_RE.match(limpio):
         return {

@@ -16,6 +16,10 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
 MAX_PII_SCAN_LEN = 512
 
 _FECHA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -37,7 +41,7 @@ _PII_Y_PATENTES_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b[A-Za-z]{3}[\s-]?\d{3}\b"),
     re.compile(r"\b\d{4}[\s-]?[A-Za-z]{3}\b"),
     re.compile(r"\b[A-Za-z]{3}[\s-]?\d[A-Za-z]\d{2}\b"),
-    re.compile(r"\b[A-Za-z]{3}[\s-]?\d{2}[\s-]?\d{2}\b"),
+    re.compile(r"\b[A-Za-z]{3}[\s-]?\d{2}[\s-]\d{2}\b"),
     # Bearer tokens or Google API keys
     re.compile(r"Bearer\s+[A-Za-z0-9._-]{12,}", re.IGNORECASE),
     re.compile(r"AIza[0-9A-Za-z\-_]{20,}"),
@@ -816,6 +820,17 @@ def agendar_revision_tecnica_vehicular(
     Returns:
         Diccionario en español con la confirmación del turno RTV o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese patentes o matrículas reales ni datos "
+                "personales reales (correo electrónico, teléfono o documento real). "
+                "Utilice una referencia sintética como CIUDADANO-DEMO."
+            ),
+        }
+
     veh_key = _resolver_tipo_vehiculo(tipo_vehiculo)
     if veh_key is None:
         return _error_tipo_vehiculo_no_reconocido()
@@ -895,7 +910,7 @@ def agendar_revision_tecnica_vehicular(
                 "Utilice una referencia sintética como CIUDADANO-DEMO."
             ),
         }
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -966,6 +981,16 @@ def consultar_estado_descargo_transito(id_expediente: str) -> dict[str, Any]:
         }
 
     limpio = id_expediente.strip().upper()
+    if not _EXPEDIENTE_ID_RE.match(limpio) and _contiene_pii_real(id_expediente):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese patentes o matrículas reales ni datos "
+                "personales reales (correo electrónico, teléfono o documento real). "
+                "Utilice únicamente un identificador sintético válido en formato MOV-XXXX."
+            ),
+        }
     if len(limpio) > MAX_INPUT_LEN or not _EXPEDIENTE_ID_RE.match(limpio):
         return {
             "estado": "error",

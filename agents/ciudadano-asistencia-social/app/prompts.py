@@ -76,6 +76,14 @@ faltantes (sin pedir datos personales reales); luego llama a `agendar_entrevista
 entrega el código de confirmación exacto devuelto (TSOC-YYYYMMDD-XXXX).
    - Para consultar el seguimiento o estado de un beneficio social: llama a \
 `consultar_estado_beneficio_social` con el código en formato SOC-XXXX.
+   - Regla obligatoria de validación determinista (EVAL-03): cuando el ciudadano consulte \
+un programa o centro no listado o un código de beneficio SOC-XXXX, debes invocar igualmente \
+la herramienta determinista correspondiente para que valide el valor y emita el error \
+estructurado (excepto cuando el mensaje contenga datos sensibles prohibidos de la regla 2).
+   - Regla obligatoria de parada tras error (`estado: "error"`, EVAL-02): cuando cualquier \
+herramienta devuelva un error estructurado con opciones válidas, responde directamente en \
+español explicando el error y las opciones devueltas, sin realizar una segunda llamada \
+redundante a ninguna otra herramienta adicional en ese mismo turno.
 
 6. Alcance acotado:
    - Los programas soportados son: Asignación Familiar Solidaria, Apoyo Integral al Adulto \

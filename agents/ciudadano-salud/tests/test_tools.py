@@ -323,3 +323,22 @@ def test_consultar_estado_derivacion_errors() -> None:
         assert bad["estado"] == "error"
         assert bad["codigo_error"] == "FORMATO_DERIVACION_INVALIDO"
         assert "SAL-XXXX" in bad["mensaje"]
+
+
+def test_kaizen_pii_before_regex_and_synthetic_ref_allowlist() -> None:
+    """Verifies KZ-2026-11-27-04 PII-before-regex precedence and synthetic ref allowlist."""
+    pii_email = "ciudadano" + "@" + "ejemplo.invalid"
+    pii_dni = "1234" + "5678A"
+
+    for pii_val in (pii_email, pii_dni):
+        res_lookup = consultar_estado_derivacion(pii_val)
+        assert res_lookup["estado"] == "error"
+        assert res_lookup["codigo_error"] == "DATO_PERSONAL_NO_PERMITIDO"
+
+    res_booking_pii = agendar_turno_medico("Medicina General", "Centro de Salud Central", "fecha-invalida", "08:30", referencia_ciudadano=pii_email)
+    assert res_booking_pii["estado"] == "error"
+    assert res_booking_pii["codigo_error"] == "DATO_PERSONAL_NO_PERMITIDO"
+
+    res_non_synth = agendar_turno_medico("Medicina General", "Centro de Salud Central", "2026-12-01", "08:30", referencia_ciudadano="AB1234")
+    assert res_non_synth["estado"] == "error"
+    assert res_non_synth["codigo_error"] == "REFERENCIA_INVALIDA"

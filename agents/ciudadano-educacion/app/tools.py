@@ -22,7 +22,7 @@ _FECHA_REFERENCIA_ISO = "2026-12-01"
 
 _POSTULACION_ID_RE = re.compile(r"^EDU-[0-9]{4}$")
 _SYNTHETIC_REF_RE = re.compile(
-    r"^(?:CIUDADANO|ESTUDIANTE|POSTULANTE|FAMILIA|DEMO|REF)-[A-Z0-9_-]{1,28}$",
+    r"^(?:CIUDADANO|ESTUDIANTE|POSTULANTE|FAMILIA|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
     re.IGNORECASE,
 )
 
@@ -830,6 +830,18 @@ def registrar_preinscripcion_educativa(
     Returns:
         Diccionario en español con la confirmación determinista o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad y protección de menores, no ingrese nombres reales de "
+                "estudiantes ni datos personales (correo electrónico, teléfono o "
+                "número real de documento). Utilice una referencia sintética como "
+                "CIUDADANO-DEMO."
+            ),
+        }
+
     nivel_key = _resolver_nivel_escolar(nivel)
     if nivel_key is None:
         return _error_nivel_escolar_no_reconocido()
@@ -928,6 +940,16 @@ def consultar_estado_beca(id_postulacion: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_postulacion):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_postulacion.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _POSTULACION_ID_RE.match(limpio):
         return {

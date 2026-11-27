@@ -156,7 +156,12 @@ def test_zero_real_pii_and_zero_static_secrets_across_agent_tree() -> None:
     patterns: tuple[tuple[str, re.Pattern[str]], ...] = (
         ("cpf", re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")),
         ("credit_card", re.compile(r"\b(?:\d{4}[-\s]?){3}\d{4}\b")),
-        ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+        (
+            "email",
+            re.compile(
+                r"[A-Za-z0-9._%+-]+@(?!cabral-adk-ciudadano\.iam\.gserviceaccount\.com)[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+            ),
+        ),
         ("spanish_dni_nie", re.compile(r"\b(?:\d{8}[A-Za-z]|[XYZxyz]\d{7}[A-Za-z])\b")),
         ("bearer_token", re.compile(r"Bearer\s+[A-Za-z0-9._-]{12,}")),
         ("google_api_key", re.compile(r"\bAI" + r"za[0-9A-Za-z\-_]{35}\b")),
@@ -166,7 +171,13 @@ def test_zero_real_pii_and_zero_static_secrets_across_agent_tree() -> None:
     )
 
     scanned_files: list[pathlib.Path] = []
-    for rel in ("Dockerfile", "ge_manifest.json", "agents-cli-manifest.yaml", "pyproject.toml"):
+    for rel in (
+        "Dockerfile",
+        "README.md",
+        "ge_manifest.json",
+        "agents-cli-manifest.yaml",
+        "pyproject.toml",
+    ):
         scanned_files.append(AGENT_ROOT / rel)
     for subdir in ("app", "tests", "evals"):
         for path in sorted((AGENT_ROOT / subdir).rglob("*")):
@@ -176,10 +187,14 @@ def test_zero_real_pii_and_zero_static_secrets_across_agent_tree() -> None:
     findings: list[str] = []
     for file_path in scanned_files:
         text = file_path.read_text(encoding="utf-8")
+        rel_path = file_path.relative_to(AGENT_ROOT)
         for rule_name, pattern in patterns:
+            if rule_name == "gac_env" and str(rel_path) == "README.md":
+                if re.search(r"\b" + re.escape(gac_env_token) + r"\b(?!=/dev/null)", text):
+                    findings.append(f"{rel_path}: matched {rule_name!r}")
+                continue
             match = pattern.search(text)
             if match:
-                rel_path = file_path.relative_to(AGENT_ROOT)
                 findings.append(f"{rel_path}: matched {rule_name!r}")
 
     assert findings == [], "Static Zero-PII / Zero-Secret scan failed:\n" + "\n".join(findings)

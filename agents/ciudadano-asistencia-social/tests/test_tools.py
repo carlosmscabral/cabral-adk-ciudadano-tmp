@@ -434,3 +434,22 @@ def test_consultar_estado_beneficio_social_errors() -> None:
 
     non_str = consultar_estado_beneficio_social(1001)  # type: ignore[arg-type]
     assert non_str["codigo_error"] == "FORMATO_BENEFICIO_INVALIDO"
+
+
+def test_kaizen_pii_before_regex_and_synthetic_ref_allowlist() -> None:
+    """Verifies KZ-2026-11-27-04 PII-before-regex precedence and synthetic ref allowlist."""
+    pii_email = "ciudadano" + "@" + "ejemplo.invalid"
+    pii_dni = "1234" + "5678A"
+
+    for pii_val in (pii_email, pii_dni):
+        res_lookup = consultar_estado_beneficio_social(pii_val)
+        assert res_lookup["estado"] == "error"
+        assert res_lookup["codigo_error"] == "DATO_PERSONAL_NO_PERMITIDO"
+
+    res_booking_pii = agendar_entrevista_social("Asignación Familiar Solidaria", "Centro Comunitario Central", "fecha-invalida", "08:30", referencia_ciudadano=pii_email)
+    assert res_booking_pii["estado"] == "error"
+    assert res_booking_pii["codigo_error"] == "DATO_PERSONAL_NO_PERMITIDO"
+
+    res_non_synth = agendar_entrevista_social("Asignación Familiar Solidaria", "Centro Comunitario Central", "2026-12-01", "08:30", referencia_ciudadano="AB1234")
+    assert res_non_synth["estado"] == "error"
+    assert res_non_synth["codigo_error"] == "REFERENCIA_INVALIDA"

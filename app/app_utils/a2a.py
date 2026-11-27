@@ -6,7 +6,9 @@ alongside ADK HTTP routes so the container needs no static agent.json file.
 from __future__ import annotations
 
 import os
+import re
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import (
@@ -29,6 +31,106 @@ if TYPE_CHECKING:
 _ADK_AGENT_EXECUTOR_EXTENSION_URI = (
     "https://google.github.io/adk-docs/a2a/a2a-extension/"
 )
+
+_DEFAULT_LOCAL_APP_URL = "http://0.0.0.0:8000"
+_REASONING_ENGINE_RESOURCE_RE = re.compile(
+    r"^projects/(?P<project>[a-z0-9-]+)/locations/(?P<location>[a-z0-9-]+)/reasoningEngines/(?P<engine_id>[A-Za-z0-9-]+)$"
+)
+_SAFE_GCP_TOKEN_RE = re.compile(r"^[a-z0-9-]+$")
+_SAFE_ENGINE_ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
+
+
+def sanitize_app_url(raw_url: str) -> str:
+    """Validates and normalizes APP_URL before advertising it on the dynamic AgentCard."""
+    if not isinstance(raw_url, str):
+        raise ValueError("APP_URL must be a valid HTTP or HTTPS URL string.")
+    cleaned = raw_url.strip()
+    if not cleaned:
+        raise ValueError("APP_URL cannot be empty.")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError("APP_URL contains disallowed control characters.")
+    if any(ch.isspace() for ch in cleaned) or "\\" in cleaned:
+        raise ValueError("APP_URL must not contain internal whitespace or backslashes.")
+    if "?" in cleaned or "#" in cleaned:
+        raise ValueError("APP_URL must not include query parameters or fragments.")
+
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"APP_URL must use http or https scheme, got: {parsed.scheme!r}."
+        )
+    if not parsed.hostname:
+        raise ValueError("APP_URL must include a valid hostname.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("APP_URL must not contain embedded credentials.")
+    if parsed.params or parsed.query or parsed.fragment:
+        raise ValueError("APP_URL must not include params, query, or fragments.")
+
+    # Triggers ValueError if an out-of-range or non-numeric port was provided.
+    _ = parsed.port
+
+    clean_path = parsed.path.rstrip("/")
+    return f"{parsed.scheme}://{parsed.netloc}{clean_path}"
+
+
+def _discover_agent_engine_app_url() -> str | None:
+    """Derives the Vertex AI Agent Engine HTTPS endpoint from runtime env vars when present."""
+    raw_engine_id = (
+        os.getenv("GOOGLE_CLOUD_AGENT_ENGINE_ID")
+        or os.getenv("VERTEX_AI_REASONING_ENGINE_ID")
+        or ""
+    ).strip()
+    if not raw_engine_id:
+        return None
+
+    full_match = _REASONING_ENGINE_RESOURCE_RE.match(raw_engine_id)
+    if full_match:
+        project = full_match.group("project")
+        location = full_match.group("location")
+        engine_id = full_match.group("engine_id")
+    else:
+        project = (
+            os.getenv("GOOGLE_CLOUD_PROJECT")
+            or os.getenv("CLOUD_ML_PROJECT_ID")
+            or os.getenv("GCP_PROJECT")
+            or ""
+        ).strip()
+        location = (
+            os.getenv("GOOGLE_CLOUD_LOCATION")
+            or os.getenv("CLOUD_ML_REGION")
+            or ""
+        ).strip()
+        engine_id = raw_engine_id
+        if not (
+            project
+            and location
+            and _SAFE_GCP_TOKEN_RE.match(project)
+            and _SAFE_GCP_TOKEN_RE.match(location)
+            and _SAFE_ENGINE_ID_RE.match(engine_id)
+        ):
+            return None
+
+    discovered = (
+        f"https://{location}-aiplatform.googleapis.com/reasoningEngines/v1/"
+        f"projects/{project}/locations/{location}/reasoningEngines/{engine_id}/api"
+    )
+    return sanitize_app_url(discovered)
+
+
+def resolve_app_url(app_url: str | None = None) -> str:
+    """Resolves and sanitizes APP_URL with Vertex AI Agent Engine self-discovery fallback."""
+    if app_url is not None:
+        return sanitize_app_url(app_url)
+
+    env_app_url = os.getenv("APP_URL")
+    if env_app_url is not None and env_app_url != "":
+        return sanitize_app_url(env_app_url)
+
+    discovered = _discover_agent_engine_app_url()
+    if discovered is not None:
+        return discovered
+
+    return sanitize_app_url(_DEFAULT_LOCAL_APP_URL)
 
 
 def _add_v0_3_compat_interface(card: AgentCard) -> AgentCard:
@@ -73,10 +175,11 @@ async def attach_a2a_routes(
 ) -> None:
     """Builds a dynamic AgentCard from agent and registers A2A routes under rpc_path.
 
-    Set APP_URL in Cloud Run deployments so the served AgentCard advertises the
-    public or internal HTTPS service URL instead of localhost.
+    Set APP_URL in Cloud Run / Agent Engine deployments or rely on Vertex AI Agent Engine
+    runtime self-discovery so the served AgentCard advertises the real HTTPS URL instead
+    of localhost.
     """
-    resolved_app_url = (app_url or os.getenv("APP_URL", "http://0.0.0.0:8000")).rstrip("/")
+    resolved_app_url = resolve_app_url(app_url)
     resolved_agent_version = agent_version or os.getenv("AGENT_VERSION", "0.1.0")
     resolved_capabilities = capabilities or _default_capabilities()
 

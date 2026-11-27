@@ -24,7 +24,7 @@ _FECHA_REFERENCIA_ISO = "2026-12-01"
 
 _EXPEDIENTE_ID_RE = re.compile(r"^EMP-[0-9]{4}$")
 _SYNTHETIC_REF_RE = re.compile(
-    r"^(?:CIUDADANO|POSTULANTE|ALUMNO|TRABAJADOR|DEMO|REF)-[A-Z0-9_-]{1,28}$",
+    r"^(?:CIUDADANO|POSTULANTE|ALUMNO|TRABAJADOR|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
     re.IGNORECASE,
 )
 
@@ -736,6 +736,9 @@ def inscribir_curso_capacitacion(
         `consultar_cursos_capacitacion` ni otra herramienta adicional en el mismo
         turno, salvo que el ciudadano solicite explícitamente detalles del catálogo.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return _error_pii_no_permitido()
+
     if not isinstance(codigo_curso, str):
         return _error_curso_no_valido()
     curso_limpio = codigo_curso.strip().upper()
@@ -866,6 +869,16 @@ def consultar_estado_postulacion_laboral(id_expediente: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_expediente):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_expediente.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _EXPEDIENTE_ID_RE.match(limpio):
         return {

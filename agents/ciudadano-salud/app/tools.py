@@ -16,6 +16,11 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
+_PII_SCAN_MAX_CHARS = 512
 
 _FECHA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HORARIO_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
@@ -561,7 +566,8 @@ def _normalizar_clave(valor: str) -> str:
 
 def _contiene_pii_real(texto: str) -> bool:
     """Detects common real PII or credential patterns in citizen reference strings."""
-    return any(patron.search(texto) for patron in _PII_PATTERNS)
+    muestra = texto[:_PII_SCAN_MAX_CHARS]
+    return any(patron.search(muestra) for patron in _PII_PATTERNS)
 
 
 def _especialidades_disponibles_lista() -> list[str]:
@@ -846,6 +852,17 @@ def agendar_turno_medico(
     Returns:
         Diccionario en español con la confirmación del turno o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
+
     esp_key = _resolver_especialidad(especialidad)
     if esp_key is None:
         return _error_especialidad_no_reconocida()
@@ -925,7 +942,7 @@ def agendar_turno_medico(
                 "Utilice una referencia sintética como CIUDADANO-DEMO."
             ),
         }
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -994,6 +1011,16 @@ def consultar_estado_derivacion(id_derivacion: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_derivacion):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_derivacion.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _DERIVACION_ID_RE.match(limpio):
         return {

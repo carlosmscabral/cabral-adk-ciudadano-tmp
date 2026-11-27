@@ -16,6 +16,11 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
+_PII_SCAN_MAX_CHARS = 512
 
 _FECHA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HORARIO_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
@@ -328,8 +333,9 @@ def _normalizar_clave(valor: str) -> str:
 
 
 def _contiene_pii_real(texto: str) -> bool:
-    """Detects common real PII or credential patterns in citizen reference strings."""
-    return any(patron.search(texto) for patron in _PII_PATTERNS)
+    """Detects common real PII or credential patterns (bounded to 512 chars)."""
+    muestra = texto[:_PII_SCAN_MAX_CHARS]
+    return any(patron.search(muestra) for patron in _PII_PATTERNS)
 
 
 def _documentos_soportados_lista() -> list[str]:
@@ -488,7 +494,8 @@ def agendar_cita_documento(
     la política Zero-PII.
 
     Args:
-        tipo_documento: Documento oficial a tramitar en español.
+        tipo_documento: Documento oficial a tramitar en español ("DNI",
+            "Cédula", "Pasaporte", "Acta de Nacimiento" o "Licencia de Conducir").
         sede: Sede de atención ("Sede Central", "Sede Norte" o "Sede Sur").
         fecha: Fecha de la cita en formato ISO YYYY-MM-DD.
         horario: Horario de la cita en formato 24 horas HH:MM.
@@ -498,6 +505,17 @@ def agendar_cita_documento(
     Returns:
         Diccionario en español con la confirmación de cita o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
+
     doc_key = _resolver_documento(tipo_documento)
     if doc_key is None:
         return _error_documento_no_reconocido()
@@ -561,7 +579,7 @@ def agendar_cita_documento(
                 "teléfono o número real de documento). Utilice una referencia sintética como CIUDADANO-DEMO."
             ),
         }
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -627,6 +645,16 @@ def consultar_estado_tramite(id_tramite: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_tramite):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_tramite.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _TRAMITE_ID_RE.match(limpio):
         return {
