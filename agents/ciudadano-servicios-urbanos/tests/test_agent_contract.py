@@ -129,3 +129,34 @@ def test_prompts_enforce_spanish_tool_grounding_emergency_refusal_and_zero_pii()
         "consultar_estado_incidencia_urbana",
     ):
         assert tool_name in SYSTEM_INSTRUCTION
+
+
+def test_prompts_and_tool_docstrings_enforce_always_invoke_and_stop_after_error_eval_01() -> None:
+    """Kaizen EVAL-01: always invoke lookup tools for unlisted inputs and stop after error."""
+    from app.prompts import SYSTEM_INSTRUCTION
+    from app.tools import (
+        consultar_calendario_recoleccion_residuos,
+        consultar_estado_incidencia_urbana,
+        consultar_tipos_incidencia_urbana,
+    )
+
+    assert "SECTOR_NO_VALIDO" in SYSTEM_INSTRUCTION
+    assert "Sector Industrial" in SYSTEM_INSTRUCTION
+    lower_instr = SYSTEM_INSTRUCTION.lower()
+    assert "nunca rechaces un sector de memoria" in lower_instr
+    assert "parada tras error" in lower_instr
+    assert "sin invocar ninguna otra herramienta adicional en ese mismo turno" in lower_instr
+
+    cal_doc = consultar_calendario_recoleccion_residuos.__doc__ or ""
+    assert "SECTOR_NO_VALIDO" in cal_doc
+    assert "Sector Industrial" in cal_doc
+    assert "sin llamar a otra herramienta en el mismo turno" in " ".join(cal_doc.lower().split())
+
+    cat_doc = consultar_tipos_incidencia_urbana.__doc__ or ""
+    assert "CATEGORIA_INCIDENCIA_NO_RECONOCIDA" in cat_doc
+    assert "sin llamar a otra herramienta en el mismo turno" in " ".join(cat_doc.lower().split())
+
+    est_doc = consultar_estado_incidencia_urbana.__doc__ or ""
+    assert "INCIDENCIA_NO_ENCONTRADA" in est_doc
+    assert "sin llamar a otra herramienta en el mismo turno" in " ".join(est_doc.lower().split())
+
