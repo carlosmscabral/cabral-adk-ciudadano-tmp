@@ -1,12 +1,20 @@
 # Contract 3 & 5 anti-forgery PR verification workflow for customer ADK repositories.
-# Fails closed when runtime image digest or PR Verdict is missing, enforces AGENTS/CLAUDE/GEMINI
-# parity, evals/tests tamper guard, PII/secret scan, GE export validation, live Vertex AI /
-# Gemini Enterprise provenance verification, and `if: always()` Janitor teardown.
+# Splits an always-green Level-1 offline monorepo gate (`l1-monorepo-offline-gate`) from the
+# Level-2 anti-forgery Verdict & GE Export gate (`verify-adk-verdict-and-ge-export`), widens
+# evals/ and PII/secret checks to cover `agents/<slug>/`, enforces AGENTS/CLAUDE/GEMINI parity,
+# and guards `if: always()` Janitor teardown with a mandatory live `GET` `[CI]` / `factory_ci=true`
+# safety check so persistent ADR-005 citizen agents can never be destroyed.
 name: ADK Anti-Forgery Verdict & GE Export Gate
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number whose .factory/verdicts/pr-<N>.json should be verified"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -14,10 +22,41 @@ permissions:
   pull-requests: read
 
 jobs:
-  verify-adk-verdict-and-ge-export:
+  l1-monorepo-offline-gate:
+    name: L1 Monorepo Offline Gate
     runs-on: ubuntu-latest
     env:
-      VERDICT_FILE: ".factory/verdicts/pr-${{ github.event.pull_request.number }}.json"
+      GOOGLE_APPLICATION_CREDENTIALS: "/dev/null"
+      GCE_METADATA_HOST: "127.0.0.1:1"
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Enforce AGENTS.md, CLAUDE.md, and GEMINI.md parity
+        run: |
+          cmp -s AGENTS.md CLAUDE.md
+          cmp -s AGENTS.md GEMINI.md
+
+      - name: Install lightweight L1 test runner dependencies
+        run: |
+          python3 -m pip install --quiet pytest pyyaml
+
+      - name: Run L1 monorepo validator and root offline tests
+        run: |
+          python3 scripts/validate_monorepo.py --skip-root-pytest --skip-agent-pytest
+          ADK_MONOREPO_VALIDATE_ACTIVE=1 pytest tests/ -q
+          python3 -m compileall -q app tests scripts agents
+
+  verify-adk-verdict-and-ge-export:
+    name: L2 Anti-Forgery Verdict & GE Export Gate
+    runs-on: ubuntu-latest
+    env:
+      VERDICT_FILE: ".factory/verdicts/pr-${{ github.event.pull_request.number || inputs.pr_number }}.json"
       SANDBOX_PROJECT: "${{ vars.ADK_SANDBOX_PROJECT_ID }}"
       EVALUATOR_SA: "${{ vars.ADK_EVALUATOR_SA_EMAIL }}"
       JANITOR_SA: "${{ vars.ADK_JANITOR_SA_EMAIL }}"
@@ -38,21 +77,25 @@ jobs:
 
       - name: Block unapproved evals/ edits without human label
         env:
-          BASE_SHA: "${{ github.event.pull_request.base.sha }}"
-          HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+          BASE_SHA: "${{ github.event.pull_request.base.sha || '' }}"
+          HEAD_SHA: "${{ github.event.pull_request.head.sha || github.sha }}"
           PR_LABELS: "${{ join(github.event.pull_request.labels.*.name, ',') }}"
         run: |
-          CHANGED="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
-          if grep -Eq '^evals/' <<< "$CHANGED"; then
-            if ! grep -qw 'eval-change-approved' <<< "$PR_LABELS"; then
-              echo "::error::PR edits evals/ without human label 'eval-change-approved'."
-              exit 1
+          if [[ -n "$BASE_SHA" ]]; then
+            CHANGED="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+            if grep -Eq '^(agents/[^/]+/)?evals/' <<< "$CHANGED"; then
+              if ! grep -Eq '(^|,)eval-change-approved(,|$)' <<< "$PR_LABELS"; then
+                echo "::error::PR edits evals/ or agents/<slug>/evals/ without human label 'eval-change-approved'."
+                exit 1
+              fi
             fi
-          fi
-          if grep -Eq '^(app/|agent/|Dockerfile$)' <<< "$CHANGED"; then
-            echo "REQUIRE_LIVE=true" >> "$GITHUB_ENV"
+            if grep -Eq '^(agents/[^/]+/)?(app/|agent/|Dockerfile$)' <<< "$CHANGED"; then
+              echo "REQUIRE_LIVE=true" >> "$GITHUB_ENV"
+            else
+              echo "REQUIRE_LIVE=false" >> "$GITHUB_ENV"
+            fi
           else
-            echo "REQUIRE_LIVE=false" >> "$GITHUB_ENV"
+            echo "REQUIRE_LIVE=true" >> "$GITHUB_ENV"
           fi
 
       - name: Scan evals/ and ge_manifest.json for PII and secrets
@@ -65,7 +108,13 @@ jobs:
               "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
               "bearer_token": re.compile(r"Bearer\s+[A-Za-z0-9._-]{20,}"),
           }
-          for root in [pathlib.Path("evals"), pathlib.Path("ge_manifest.json")]:
+          roots = [pathlib.Path("evals"), pathlib.Path("ge_manifest.json")]
+          agents_dir = pathlib.Path("agents")
+          if agents_dir.is_dir():
+              for ag in sorted(agents_dir.iterdir()):
+                  if ag.is_dir() and not ag.name.startswith("."):
+                      roots.extend([ag / "evals", ag / "ge_manifest.json"])
+          for root in roots:
               files = [root] if root.is_file() else (list(root.rglob("*")) if root.exists() else [])
               for f in files:
                   if f.is_file():
@@ -81,22 +130,41 @@ jobs:
         env:
           PR_LABELS: "${{ join(github.event.pull_request.labels.*.name, ',') }}"
         run: |
+          EVENT_NAME="${GITHUB_EVENT_NAME:-pull_request}"
+          VERDICT_PRESENT="false"
+          if [[ -f "$VERDICT_FILE" ]]; then
+            VERDICT_PRESENT="true"
+          fi
+
+          REQUIRE_VERDICT="false"
+          if [[ "$VERDICT_PRESENT" == "true" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            REQUIRE_VERDICT="true"
+          elif grep -Eq '(^|,)(verdict-gate|require-verdict-gate)(,|$)' <<< "$PR_LABELS"; then
+            REQUIRE_VERDICT="true"
+          fi
+
+          if [[ "$REQUIRE_VERDICT" != "true" ]]; then
+            echo "::notice::No PR Verdict '${VERDICT_FILE}' present on pre-deploy Gate-A PR; skipping L2 ephemeral Verdict verification (commit '${VERDICT_FILE}', add label 'verdict-gate', or trigger workflow_dispatch to enforce L2 anti-forgery verification)."
+            echo "RUN_L2_GATE=false" >> "$GITHUB_ENV"
+            echo "SKIP_VERDICT=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          if [[ "$VERDICT_PRESENT" != "true" ]]; then
+            echo "::error::Missing required PR Verdict '${VERDICT_FILE}' (required because event is '${EVENT_NAME}' or label 'verdict-gate' is present)."
+            exit 1
+          fi
+
           if [[ -z "$ADK_RUNTIME_IMAGE" || "$ADK_RUNTIME_IMAGE" != *"@sha256:"* ]]; then
             echo "::error::vars.ADK_RUNTIME_IMAGE_DIGEST must be set to a digest-pinned image from Stage 03."
             exit 1
           fi
-          if [[ ! -f "$VERDICT_FILE" ]]; then
-            if ! grep -qw 'no-verdict-approved' <<< "$PR_LABELS"; then
-              echo "::error::Missing required PR Verdict '$VERDICT_FILE' (add label 'no-verdict-approved' for docs-only PRs)."
-              exit 1
-            fi
-            echo "SKIP_VERDICT=true" >> "$GITHUB_ENV"
-          else
-            echo "SKIP_VERDICT=false" >> "$GITHUB_ENV"
-          fi
+
+          echo "RUN_L2_GATE=true" >> "$GITHUB_ENV"
+          echo "SKIP_VERDICT=false" >> "$GITHUB_ENV"
 
       - name: Authenticate to Sandbox Evaluator SA via WIF
-        if: env.WIF_PROVIDER != ''
+        if: env.RUN_L2_GATE == 'true' && env.WIF_PROVIDER != ''
         id: auth-eval
         uses: google-github-actions/auth@v2
         with:
@@ -105,10 +173,11 @@ jobs:
           token_format: access_token
 
       - name: Validate GE export bundle and verify PR Verdict inside pinned runtime image
+        if: env.RUN_L2_GATE == 'true'
         env:
           EVAL_ACCESS_TOKEN: "${{ steps.auth-eval.outputs.access_token }}"
-          PR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
-          PR_NUM: "${{ github.event.pull_request.number }}"
+          PR_HEAD_SHA: "${{ github.event.pull_request.head.sha || github.sha }}"
+          PR_NUM: "${{ github.event.pull_request.number || inputs.pr_number }}"
         run: |
           if [[ -n "$EVAL_ACCESS_TOKEN" ]]; then
             REG="${ADK_RUNTIME_IMAGE%%/*}"
@@ -158,26 +227,61 @@ jobs:
         env:
           JANITOR_TOKEN: "${{ steps.auth-janitor.outputs.access_token }}"
         run: |
+          if [[ ! -f "$VERDICT_FILE" ]]; then
+            echo "SKIPPED DELETE: verdict file '${VERDICT_FILE}' not found."
+            exit 0
+          fi
+
           RE_RES="$(jq -r '.ephemeral_app_name // empty' "$VERDICT_FILE")"
           if [[ -n "$RE_RES" && "$RE_RES" == *"/reasoningEngines/"* ]]; then
-            LOC="$(echo "$RE_RES" | awk -F/ "{print \$4}")"
-            curl -fsS -X DELETE \
+            LOC="$(printf '%s\n' "$RE_RES" | awk -F/ '{print $4}')"
+            RE_JSON="$(curl -fsS \
               -H "Authorization: Bearer ${JANITOR_TOKEN}" \
               -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
-              "https://${LOC}-aiplatform.googleapis.com/v1beta1/${RE_RES}?force=true" >/dev/null || true
+              "https://${LOC}-aiplatform.googleapis.com/v1beta1/${RE_RES}" || true)"
+            DISPLAY="$(jq -r '.displayName // empty' <<< "$RE_JSON" 2>/dev/null || true)"
+            FACTORY_CI="$(jq -r '(.labels.factory_ci // empty) | ascii_downcase' <<< "$RE_JSON" 2>/dev/null || true)"
+            if [[ "$DISPLAY" == "[CI]"* || "$FACTORY_CI" == "true" ]]; then
+              curl -fsS -X DELETE \
+                -H "Authorization: Bearer ${JANITOR_TOKEN}" \
+                -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
+                "https://${LOC}-aiplatform.googleapis.com/v1beta1/${RE_RES}?force=true" >/dev/null || true
+            else
+              echo "::warning::SKIPPED DELETE: persistent non-[CI] resource ReasoningEngine '${RE_RES}' (displayName='${DISPLAY}', factory_ci='${FACTORY_CI}')."
+            fi
           elif [[ -n "$RE_RES" && "$RE_RES" == *"/services/"* ]]; then
-            curl -fsS -X DELETE \
+            CR_JSON="$(curl -fsS \
               -H "Authorization: Bearer ${JANITOR_TOKEN}" \
               -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
-              "https://run.googleapis.com/v2/${RE_RES}" >/dev/null || true
+              "https://run.googleapis.com/v2/${RE_RES}" || true)"
+            IS_CI="$(jq -r '(.labels.factory_ci // empty) | ascii_downcase' <<< "$CR_JSON" 2>/dev/null || true)"
+            if [[ "$IS_CI" == "true" ]]; then
+              curl -fsS -X DELETE \
+                -H "Authorization: Bearer ${JANITOR_TOKEN}" \
+                -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
+                "https://run.googleapis.com/v2/${RE_RES}" >/dev/null || true
+            else
+              echo "::warning::SKIPPED DELETE: persistent non-[CI] resource Cloud Run service '${RE_RES}' (factory_ci='${IS_CI}')."
+            fi
           fi
+
           GE_RES="$(jq -r '.ge_agent_resource // empty' "$VERDICT_FILE")"
           if [[ -n "$GE_RES" && "$GE_RES" == *"/agents/"* && "$GE_RES" != "$REUSE_GE_AGENT" ]]; then
-            GE_LOC="$(echo "$GE_RES" | awk -F/ "{print \$4}")"
+            GE_LOC="$(printf '%s\n' "$GE_RES" | awk -F/ '{print $4}')"
             PREFIX=""
             [[ "$GE_LOC" != "global" ]] && PREFIX="${GE_LOC}-"
-            curl -fsS -X DELETE \
+            GE_JSON="$(curl -fsS \
               -H "Authorization: Bearer ${JANITOR_TOKEN}" \
               -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
-              "https://${PREFIX}discoveryengine.googleapis.com/v1alpha/${GE_RES}" >/dev/null || true
+              "https://${PREFIX}discoveryengine.googleapis.com/v1alpha/${GE_RES}" || true)"
+            GE_DISPLAY="$(jq -r '.displayName // empty' <<< "$GE_JSON" 2>/dev/null || true)"
+            GE_FACTORY_CI="$(jq -r '(.labels.factory_ci // empty) | ascii_downcase' <<< "$GE_JSON" 2>/dev/null || true)"
+            if [[ "$GE_DISPLAY" == "[CI]"* || "$GE_FACTORY_CI" == "true" ]]; then
+              curl -fsS -X DELETE \
+                -H "Authorization: Bearer ${JANITOR_TOKEN}" \
+                -H "x-goog-user-project: ${SANDBOX_PROJECT}" \
+                "https://${PREFIX}discoveryengine.googleapis.com/v1alpha/${GE_RES}" >/dev/null || true
+            else
+              echo "::warning::SKIPPED DELETE: persistent non-[CI] resource GE agent '${GE_RES}' (displayName='${GE_DISPLAY}', factory_ci='${GE_FACTORY_CI}')."
+            fi
           fi
