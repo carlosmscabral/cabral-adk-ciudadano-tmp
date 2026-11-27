@@ -1,0 +1,16 @@
+{
+  "schema_version": "1",
+  "export_mode": "agent_engine",
+  "display_name": "Asistente Ciudadano de Defensa del Consumidor",
+  "description": "Asistente ciudadano en español para consultar derechos del consumidor (garantías, facturación, telecomunicaciones y comercio electrónico), requisitos de mediación gratuita, registrar reclamos deterministas REC-20261201-XXXX y consultar estado de expedientes sintéticos CON-XXXX.",
+  "gemini_enterprise": {
+    "project_id": "cabral-adk-ciudadano",
+    "location": "global",
+    "app_id": "adk-factory-ge-app",
+    "assistant_id": "default_assistant"
+  },
+  "agent_engine": {
+    "reasoning_engine_resource": "projects/cabral-adk-ciudadano/locations/us-central1/reasoningEngines/0000000000000000000"
+  },
+  "tool_authorizations": []
+}
