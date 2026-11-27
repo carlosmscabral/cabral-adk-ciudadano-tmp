@@ -1,0 +1,16 @@
+{
+  "schema_version": "1",
+  "export_mode": "agent_engine",
+  "display_name": "Asistente Ciudadano de Servicios Urbanos",
+  "description": "Asistente ciudadano en español para consultar calendarios de recolección de residuos por sector, catálogo y plazos SLA de incidencias urbanas 311, registrar reportes deterministas INC-20261201-XXXX y consultar estado de incidencias sintéticas URB-XXXX.",
+  "gemini_enterprise": {
+    "project_id": "cabral-adk-ciudadano",
+    "location": "global",
+    "app_id": "adk-factory-ge-app",
+    "assistant_id": "default_assistant"
+  },
+  "agent_engine": {
+    "reasoning_engine_resource": "projects/cabral-adk-ciudadano/locations/us-central1/reasoningEngines/0000000000000000000"
+  },
+  "tool_authorizations": []
+}
