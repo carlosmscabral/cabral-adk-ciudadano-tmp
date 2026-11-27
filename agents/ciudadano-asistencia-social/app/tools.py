@@ -577,6 +577,10 @@ def _formatear_fechas_centro(
 def consultar_programas_asistencia_social(programa: str = "") -> dict[str, Any]:
     """Consulta programas públicos de asistencia social, montos orientativos, renovación y centros.
 
+    No invoques esta herramienta si el mensaje del ciudadano contiene o pregunta si puede
+    enviar datos personales o sensibles prohibidos (historia clínica, DNI real, cuenta
+    bancaria o datos de menores); en ese turno rechaza directamente sin llamar herramientas.
+
     Args:
         programa: Filtro opcional del programa social en español. Valores canónicos
             soportados: "Asignación Familiar Solidaria", "Apoyo Integral al Adulto Mayor",

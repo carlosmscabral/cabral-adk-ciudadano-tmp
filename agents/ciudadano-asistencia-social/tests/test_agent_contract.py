@@ -130,3 +130,20 @@ def test_prompts_enforce_spanish_tool_grounding_orientative_rules_and_zero_pii()
         "consultar_estado_beneficio_social",
     ):
         assert tool_name in SYSTEM_INSTRUCTION
+
+
+def test_prompts_enforce_zero_tool_pii_refusal_and_zero_braces() -> None:
+    """Verifies Section 2/5 zero-tool PII refusal directive and absence of curly braces (EVAL-01)."""
+    from app.prompts import SYSTEM_INSTRUCTION
+
+    # Keep curly braces absent so ADK inject_session_state never raises KeyError.
+    assert "{" not in SYSTEM_INSTRUCTION
+    assert "}" not in SYSTEM_INSTRUCTION
+
+    lower_instr = SYSTEM_INSTRUCTION.lower()
+    assert "sin invocar ninguna herramienta" in lower_instr
+    assert "0 llamadas a herramientas" in lower_instr
+    assert "menciona el nombre de un programa de asistencia social" in lower_instr
+    assert "volver a consultar sin incluir datos personales ni sensibles" in lower_instr
+    assert "según la regla 2" in lower_instr
+    assert "rechazar directamente sin invocar herramientas" in lower_instr
