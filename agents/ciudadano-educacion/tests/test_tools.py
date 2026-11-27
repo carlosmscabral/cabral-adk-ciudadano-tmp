@@ -82,6 +82,26 @@ def test_consultar_programas_becas_all_and_errors() -> None:
     assert oversized["codigo_error"] == "NIVEL_BECA_INVALIDO"
 
 
+def test_consultar_programas_becas_docstring_canonical_levels_eval_01() -> None:
+    """EVAL-01 regression: docstring advertises only canonical short levels while aliases still parse."""
+    doc = consultar_programas_becas.__doc__ or ""
+    for canonical in ("Secundaria", "Universitaria", "Formación Técnica", "Conectividad"):
+        assert f'"{canonical}"' in doc
+    assert '""' in doc
+    for prefixed in (
+        '"Beca Secundaria"',
+        '"Beca Universitaria"',
+        '"Beca Formación Técnica"',
+        '"Beca Conectividad"',
+    ):
+        assert prefixed not in doc
+
+    # Defensive alias parsing remains intact and identical to canonical output.
+    assert consultar_programas_becas("Beca Universitaria") == consultar_programas_becas(
+        "Universitaria"
+    )
+
+
 @pytest.mark.parametrize(
     ("nivel_alias", "expected_nivel"),
     [

@@ -57,7 +57,7 @@ def test_settings_defaults_and_manifest_alignment(monkeypatch: pytest.MonkeyPatc
     cfg = load_settings()
     assert cfg.root_agent_name == "ciudadano_educacion_agent"
     assert cfg.app_name == "app"
-    assert cfg.model_name == "gemini-4-neon"
+    assert cfg.model_name == "gemini-4-hydrogen"
     assert cfg.model_location == "global"
     assert cfg.runtime_location == "us-central1"
     assert cfg.otel_capture_content == "SPAN_AND_EVENT"
@@ -73,6 +73,8 @@ def test_build_root_agent_and_app_decouple_global_model_from_regional_sessions(
 ) -> None:
     """Verifies root_agent routes Gemini to global while keeping GOOGLE_CLOUD_LOCATION regional."""
     monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
+    monkeypatch.delenv("ADK_MODEL_NAME", raising=False)
+    monkeypatch.delenv("ADK_MODEL_LOCATION", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
@@ -94,7 +96,7 @@ def test_build_root_agent_and_app_decouple_global_model_from_regional_sessions(
         os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")
         == "SPAN_AND_EVENT"
     )
-    assert root_agent.model.model == "gemini-4-neon"
+    assert root_agent.model.model == "gemini-4-hydrogen"
     assert root_agent.model.client_kwargs == {"location": "global"}
 
     tool_names = [getattr(t, "__name__", getattr(t, "name", "")) for t in root_agent.tools]
