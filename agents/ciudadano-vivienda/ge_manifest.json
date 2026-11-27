@@ -1,0 +1,16 @@
+{
+  "schema_version": "1",
+  "export_mode": "agent_engine",
+  "display_name": "Asistente Ciudadano de Vivienda y Catastro",
+  "description": "Asistente ciudadano en español para consultar programas de vivienda social y subsidio de alquiler, requisitos de permisos municipales de obra, solicitar certificados catastrales simulados SOLV-20261201-XXXX y verificar expedientes sintéticos VIV-XXXX.",
+  "gemini_enterprise": {
+    "project_id": "cabral-adk-ciudadano",
+    "location": "global",
+    "app_id": "adk-factory-ge-app",
+    "assistant_id": "default_assistant"
+  },
+  "agent_engine": {
+    "reasoning_engine_resource": "projects/cabral-adk-ciudadano/locations/us-central1/reasoningEngines/0000000000000000000"
+  },
+  "tool_authorizations": []
+}
