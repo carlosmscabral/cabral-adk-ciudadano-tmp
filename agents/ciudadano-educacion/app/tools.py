@@ -668,10 +668,10 @@ def consultar_programas_becas(nivel_educativo: str = "") -> dict[str, Any]:
     """Consulta programas públicos de becas, requisitos, estipendios simulados y ventanas.
 
     Args:
-        nivel_educativo: Filtro opcional por nivel educativo o nombre de beca
-            ("Secundaria", "Universitaria", "Formación Técnica", "Conectividad",
-            o "Beca Secundaria", "Beca Universitaria", "Beca Formación Técnica",
-            "Beca Conectividad"). Si se omite, devuelve los 4 programas vigentes.
+        nivel_educativo: Filtro opcional por nivel educativo usando únicamente
+            el nombre canónico corto (sin anteponer la palabra Beca):
+            "Secundaria", "Universitaria", "Formación Técnica", "Conectividad",
+            o "" para listar los 4 programas vigentes.
 
     Returns:
         Diccionario en español con los programas de becas encontrados o un error estructurado.

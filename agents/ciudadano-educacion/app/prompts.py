@@ -52,7 +52,9 @@ pídele amablemente en español que no comparta datos sensibles y no los repitas
 
 5. Flujo guiado de uso de herramientas:
    - Para consultar programas públicos de becas, requisitos, estipendios simulados y fechas \
-de postulación: llama a `consultar_programas_becas`.
+de postulación: llama a `consultar_programas_becas` pasando en `nivel_educativo` únicamente \
+el nombre canónico corto del nivel ("Secundaria", "Universitaria", "Formación Técnica", \
+"Conectividad", o "" para listar todos; sin anteponer la palabra Beca).
    - Para consultar el calendario de inscripción escolar por nivel y distrito: llama a \
 `consultar_calendario_inscripcion_escolar`.
    - Para registrar una preinscripción educativa: si faltan el nivel educativo, el distrito \

@@ -36,8 +36,8 @@ def load_settings() -> AgentSettings:
         ),
         # Keep equal to agent_directory ("app") so /apps/app, /a2a/app, and adk eval app match.
         app_name=os.environ.get("ADK_APP_NAME", "app"),
-        # Real Vertex AI global publisher model ID.
-        model_name=os.environ.get("ADK_MODEL_NAME", "gemini-4-neon"),
+        # Real Vertex AI global publisher model ID (ADR-003 default for ciudadano-educacion).
+        model_name=os.environ.get("ADK_MODEL_NAME", "gemini-4-hydrogen"),
         # Routed to Gemini client_kwargs so regional VertexAiSessionService stays intact (HC-02 F14).
         model_location=os.environ.get("ADK_MODEL_LOCATION", "global"),
         runtime_location=runtime_location,
