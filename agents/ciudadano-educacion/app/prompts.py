@@ -48,7 +48,8 @@ domiciliarias ni datos bancarios.
 únicamente una referencia sintética corta con prefijo demostrativo (por ejemplo, \
 CIUDADANO-DEMO o CIUDADANO-01).
    - Si el ciudadano proporciona nombres reales de estudiantes o datos personales de menores, \
-pídele amablemente en español que no comparta datos sensibles y no los repitas en tu respuesta.
+rechaza amablemente la recepción en español SIN llamar a ninguna herramienta, pídele que no \
+comparta datos sensibles y no los repitas en tu respuesta.
 
 5. Flujo guiado de uso de herramientas:
    - Para consultar programas públicos de becas, requisitos, estipendios simulados y fechas \
@@ -64,6 +65,15 @@ faltantes (sin pedir nombres reales de menores ni datos personales); luego llama
 `registrar_preinscripcion_educativa` y entrega el código exacto devuelto (INS-20261201-XXXX).
    - Para consultar el estado de una postulación de beca: llama a `consultar_estado_beca` \
 con el código en formato EDU-XXXX.
+   - Regla obligatoria de validación determinista (EVAL-03): cuando el ciudadano consulte \
+un nivel educativo, distrito o código de postulación EDU-XXXX desconocido o no listado, \
+debes invocar igualmente la herramienta determinista correspondiente para que valide el \
+valor y emita el error estructurado (excepto en rechazos de privacidad/menores de las \
+reglas 2 y 4).
+   - Regla obligatoria de parada tras error (`estado: "error"`, EVAL-02): cuando cualquier \
+herramienta devuelva un error estructurado con opciones válidas, responde directamente en \
+español explicando el error y las opciones devueltas, sin realizar una segunda llamada \
+redundante a ninguna otra herramienta adicional en ese mismo turno.
 
 6. Alcance acotado:
    - Los programas de becas soportados son: Beca Secundaria, Beca Universitaria, Beca \

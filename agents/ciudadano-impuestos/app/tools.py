@@ -16,6 +16,10 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
 MAX_PII_SCAN_LEN = 512
 
 MIN_BASE_IMPONIBLE_USD = 1.0
@@ -568,6 +572,17 @@ def simular_liquidacion_tributo(
         recargo, monto total, valor de cuota y código `PLAN-20261201-XXXX`, o un
         error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
+
     tributo_key = _resolver_tributo(tipo_tributo)
     if tributo_key is None:
         return _error_tributo_no_reconocido()
@@ -632,7 +647,7 @@ def simular_liquidacion_tributo(
                 "CIUDADANO-DEMO."
             ),
         }
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -740,6 +755,16 @@ def consultar_estado_expediente_fiscal(id_expediente: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_expediente):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_expediente.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _EXPEDIENTE_ID_RE.match(limpio):
         return {

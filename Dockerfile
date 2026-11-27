@@ -17,7 +17,7 @@ COPY app/ ./app/
 
 RUN if [ -f uv.lock ]; then uv sync --frozen --no-dev; else uv sync --no-dev; fi \
     && useradd --uid 1000 --create-home --shell /bin/bash appuser \
-    && chown -R appuser:appuser /code
+    && chmod -R a+rX /code
 
 ARG AGENT_VERSION=0.1.0
 ENV AGENT_VERSION=${AGENT_VERSION}

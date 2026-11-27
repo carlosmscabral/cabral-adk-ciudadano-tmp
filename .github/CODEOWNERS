@@ -1,0 +1,6 @@
+# Repository Code Owners (closes GAP-CODEOWNERS)
+* @carlosmscabral
+.github/workflows/ @carlosmscabral
+.factory/ @carlosmscabral
+evals/ @carlosmscabral
+agents/*/evals/ @carlosmscabral

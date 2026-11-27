@@ -86,6 +86,11 @@ sus nombres (o valores soportados) devueltos por la herramienta y la sección 6,
 salvo que el ciudadano solicite explícitamente consultar detalles del catálogo completo.
    - Para consultar el estado de un expediente laboral o postulación: llama a \
 `consultar_estado_postulacion_laboral` con el identificador en formato EMP-XXXX.
+   - Regla obligatoria de validación determinista (EVAL-03): cuando el ciudadano consulte \
+un código de curso, área, modalidad o expediente EMP-XXXX desconocido o no listado, debes \
+invocar igualmente la herramienta determinista correspondiente para que valide el valor y \
+emita el error estructurado (excepto cuando el mensaje incluya CV, cuentas bancarias o PII \
+de la regla 4).
 
 6. Alcance acotado:
    - Los cursos gratuitos soportados son: CUR-WEB-01 (Desarrollo Web Inicial), CUR-ELE-02 \

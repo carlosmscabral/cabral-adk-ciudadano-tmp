@@ -18,6 +18,10 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
 MAX_PII_SCAN_LEN = 512
 
 MIN_EDAD = 18
@@ -50,7 +54,7 @@ _PII_PATTERNS: tuple[re.Pattern[str], ...] = (
     # Spanish DNI / NIE
     re.compile(r"\b(?:\d{8}[A-Za-z]|[XYZxyz]\d{7}[A-Za-z])\b"),
     # IBAN bank account identifier
-    re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b"),
+    re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b", re.IGNORECASE),
     # Credit/debit card patterns (16 digits grouped in 4s)
     re.compile(r"\b(?:\d{4}[-\s]?){3}\d{4}\b"),
     # Long digit sequences (phones, CBU, NSS, bank accounts, real national IDs)
@@ -735,6 +739,17 @@ def agendar_asesoria_previsional(
         Diccionario en español con la confirmación determinista `TPEN-YYYYMMDD-XXXX`
         o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
+
     prestacion_key = _resolver_prestacion(tipo_prestacion)
     if prestacion_key is None:
         return _error_prestacion_no_reconocida()
@@ -828,7 +843,7 @@ def agendar_asesoria_previsional(
                 "Utilice una referencia sintética como CIUDADANO-DEMO."
             ),
         }
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -885,6 +900,16 @@ def consultar_estado_expediente_pension(id_expediente: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_expediente):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_expediente.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _EXPEDIENTE_ID_RE.match(limpio):
         return {

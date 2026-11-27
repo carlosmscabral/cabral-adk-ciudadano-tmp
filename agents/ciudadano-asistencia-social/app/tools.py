@@ -17,6 +17,10 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
 _PII_SCAN_MAX_CHARS = 512
 
 MIN_INTEGRANTES_HOGAR = 1
@@ -836,6 +840,17 @@ def agendar_entrevista_social(
         Diccionario en español con la confirmación de la entrevista social y su código
         TSOC-YYYYMMDD-XXXX, o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
+
     if isinstance(programa, str) and _contiene_pii_real(programa):
         return _error_dato_personal()
     prog_key = _resolver_programa(programa)
@@ -911,7 +926,7 @@ def agendar_entrevista_social(
     ref_limpia = " ".join(referencia_ciudadano.strip().split())
     if _contiene_pii_real(ref_limpia):
         return _error_dato_personal()
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -980,6 +995,16 @@ def consultar_estado_beneficio_social(id_beneficio: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_beneficio):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_beneficio.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _BENEFICIO_ID_RE.match(limpio):
         return {

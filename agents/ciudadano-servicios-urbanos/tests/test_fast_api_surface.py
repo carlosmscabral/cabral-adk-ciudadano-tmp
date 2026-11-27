@@ -124,3 +124,42 @@ def test_no_static_agent_json_or_terraform_directory() -> None:
     assert not (AGENT_ROOT / "deployment" / "terraform").exists()
     static_cards = list(AGENT_ROOT.rglob("agent.json"))
     assert static_cards == [], f"Unexpected static agent.json files: {static_cards}"
+
+
+def test_resolve_app_url_self_discovers_agent_engine_and_rejects_spaces_backslashes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifies KZ-2026-11-27-03 APP_URL self-discovery and space/backslash rejection."""
+    from app.app_utils.a2a import resolve_app_url
+
+    for bad in (
+        "https://ciudadano.example.invalid/with space",
+        "https://ciudadano.example.invalid\\evil",
+    ):
+        with pytest.raises(ValueError):
+            sanitize_app_url(bad)
+
+    for var in (
+        "APP_URL",
+        "GOOGLE_CLOUD_AGENT_ENGINE_ID",
+        "VERTEX_AI_REASONING_ENGINE_ID",
+        "GOOGLE_CLOUD_PROJECT",
+        "CLOUD_ML_PROJECT_ID",
+        "GCP_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
+        "CLOUD_ML_REGION",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    assert resolve_app_url() == "http://0.0.0.0:8000"
+
+    monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "1948074295041196032")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "427709713022")
+    monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
+    assert resolve_app_url() == (
+        "https://us-central1-aiplatform.googleapis.com/reasoningEngines/v1/"
+        "projects/427709713022/locations/us-central1/reasoningEngines/1948074295041196032"
+    )
+
+    monkeypatch.setenv("APP_URL", "https://override.example.invalid/")
+    assert resolve_app_url() == "https://override.example.invalid"

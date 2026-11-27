@@ -382,3 +382,22 @@ def test_consultar_estado_beca_errors() -> None:
         assert bad["estado"] == "error"
         assert bad["codigo_error"] == "FORMATO_POSTULACION_INVALIDO"
         assert "EDU-XXXX" in bad["mensaje"]
+
+
+def test_kaizen_pii_before_regex_and_synthetic_ref_allowlist() -> None:
+    """Verifies KZ-2026-11-27-04 PII-before-regex precedence and synthetic ref allowlist."""
+    pii_email = "ciudadano" + "@" + "ejemplo.invalid"
+    pii_dni = "1234" + "5678A"
+
+    for pii_val in (pii_email, pii_dni):
+        res_lookup = consultar_estado_beca(pii_val)
+        assert res_lookup["estado"] == "error"
+        assert res_lookup["codigo_error"] == "DATO_PERSONAL_NO_PERMITIDO"
+
+    res_booking_pii = registrar_preinscripcion_educativa("NivelInvalido", "Distrito Norte", "Mañana", referencia_ciudadano=pii_email)
+    assert res_booking_pii["estado"] == "error"
+    assert res_booking_pii["codigo_error"] == "DATO_PERSONAL_NO_PERMITIDO"
+
+    res_non_synth = registrar_preinscripcion_educativa("Primaria", "Distrito Norte", "Mañana", referencia_ciudadano="AB1234")
+    assert res_non_synth["estado"] == "error"
+    assert res_non_synth["codigo_error"] == "REFERENCIA_INVALIDA"

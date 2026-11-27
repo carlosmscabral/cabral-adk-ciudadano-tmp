@@ -16,6 +16,10 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
 _MIN_UBICACION_LEN = 4
 _PII_SCAN_MAX_CHARS = 512
 
@@ -704,6 +708,17 @@ def registrar_incidencia_urbana(
         Diccionario en español con el ticket registrado INC-20261201-XXXX y el
         plazo SLA estimado, o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
+
     cat_key = _resolver_categoria(categoria)
     if cat_key is None:
         return _error_categoria_no_reconocida()
@@ -762,7 +777,7 @@ def registrar_incidencia_urbana(
                 "CIUDADANO-DEMO."
             ),
         }
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -829,6 +844,16 @@ def consultar_estado_incidencia_urbana(id_incidencia: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_incidencia):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_incidencia.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _INCIDENCIA_ID_RE.match(limpio):
         return {

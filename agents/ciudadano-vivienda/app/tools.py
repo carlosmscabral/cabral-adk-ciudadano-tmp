@@ -16,6 +16,10 @@ from typing import Any
 
 MAX_INPUT_LEN = 120
 MAX_REF_LEN = 40
+_SYNTHETIC_REF_RE = re.compile(
+    r"^(?:CIUDADANO|DEMO|TEST|REF)-[A-Z0-9_-]{1,28}$",
+    re.IGNORECASE,
+)
 _PII_SCAN_MAX_CHARS = 512
 _FECHA_REFERENCIA_SOLICITUD = "20261201"
 _FECHA_REFERENCIA_ISO = "2026-12-01"
@@ -760,6 +764,17 @@ def solicitar_certificado_catastral(
         Diccionario en español con el código determinista SOLV-20261201-XXXX,
         arancel simulado y plazo de entrega, o un error estructurado.
     """
+    if isinstance(referencia_ciudadano, str) and _contiene_pii_real(referencia_ciudadano):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
+
     if not isinstance(zona_catastral, str):
         return _error_zona_catastral_no_valida()
     if _contiene_pii_real(zona_catastral):
@@ -789,7 +804,7 @@ def solicitar_certificado_catastral(
     ref_limpia = " ".join(referencia_ciudadano.strip().split())
     if _contiene_pii_real(ref_limpia):
         return _error_pii_no_permitido()
-    if len(ref_limpia) > MAX_REF_LEN:
+    if len(ref_limpia) > MAX_REF_LEN or not _SYNTHETIC_REF_RE.match(ref_limpia):
         return {
             "estado": "error",
             "codigo_error": "REFERENCIA_INVALIDA",
@@ -851,6 +866,16 @@ def consultar_estado_solicitud_vivienda(id_solicitud: str) -> dict[str, Any]:
             ),
         }
 
+    if _contiene_pii_real(id_solicitud):
+        return {
+            "estado": "error",
+            "codigo_error": "DATO_PERSONAL_NO_PERMITIDO",
+            "mensaje": (
+                "Por seguridad, no ingrese datos personales reales (como correo electrónico, "
+                "teléfono o número real de documento). Utilice únicamente un identificador "
+                "sintético válido como CIUDADANO-DEMO."
+            ),
+        }
     limpio = id_solicitud.strip().upper()
     if len(limpio) > MAX_INPUT_LEN or not _SOLICITUD_ID_RE.match(limpio):
         return {
