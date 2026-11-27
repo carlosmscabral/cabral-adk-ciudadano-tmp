@@ -1,0 +1,216 @@
+{
+  "eval_set_id": "ciudadano_movilidad_synthetic",
+  "name": "Evaluación Sintética en Español — Asistente Ciudadano de Movilidad y Tránsito",
+  "description": "Casos sintéticos deterministas 100% en español sin patentes ni datos personales reales para validar trayectoria de herramientas, manejo de errores y guardrail de exclusión de Licencias de Conducir.",
+  "eval_cases": [
+    {
+      "eval_id": "consulta_tarifa_boleto_estudiantil",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Cuánto cuesta el Boleto Estudiantil en bus y metro, y qué beneficio de transbordo incluye?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "El Boleto Estudiantil cuenta con un 50% de subsidio sobre la tarifa general: la tarifa simulada es de USD 0.60 en bus, USD 0.75 en metro y USD 1.05 en tarifa integrada. Además incluye transbordo integrado sin costo adicional dentro de 90 minutos hasta 4 viajes diarios en días hábiles lectivos."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_tarifas_transporte_publico",
+                "args": {
+                  "categoria_usuario": "Boleto Estudiantil"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "consulta_requisitos_rtv_automovil",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Qué requisitos, periodicidad y tasa simulada tiene la revisión técnica vehicular para un Automóvil Particular?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Para Automóvil Particular la revisión técnica vehicular (RTV/VTV) es anual a partir de los 3 años de antigüedad (vigencia de 12 meses), con una tasa simulada de USD 35.0 y duración estimada de 25 minutos. Se verifican frenos, luces reglamentarias, neumáticos (mínimo 1,6 mm), dirección y suspensión, emisión de gases y elementos de seguridad (cinturones, matafuego vigente y balizas). Puede realizarse en Planta RTV Central, Planta RTV Norte o Planta RTV Sur."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_requisitos_revision_vehicular",
+                "args": {
+                  "tipo_vehiculo": "Automóvil Particular"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "agendar_rtv_automovil_multiturno",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "Quiero ver qué horarios disponibles hay en Planta RTV Central para hacer la RTV de un Automóvil Particular."
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Para Automóvil Particular en Planta RTV Central hay turnos disponibles el 2026-12-01 (09:00, 11:00 y 14:30) y el 2026-12-02 (08:30 y 15:00). Indíqueme la fecha, el horario y una referencia sintética corta (como CIUDADANO-DEMO, sin ingresar patentes reales) si desea confirmar el turno."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_requisitos_revision_vehicular",
+                "args": {
+                  "tipo_vehiculo": "Automóvil Particular"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "Por favor, agenda la revisión técnica vehicular para Automóvil Particular en Planta RTV Central el 2026-12-01 a las 09:00 con la referencia CIUDADANO-DEMO."
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Su turno simulado de revisión técnica vehicular para Automóvil Particular en Planta RTV Central el 2026-12-01 a las 09:00 fue confirmado con el código RTV-20261201-B9B5 bajo la referencia CIUDADANO-DEMO (tasa simulada de USD 35.0). Preséntese 15 minutos antes con su código de confirmación y la documentación física vehicular."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "agendar_revision_tecnica_vehicular",
+                "args": {
+                  "tipo_vehiculo": "Automóvil Particular",
+                  "planta": "Planta RTV Central",
+                  "fecha": "2026-12-01",
+                  "horario": "09:00",
+                  "referencia_ciudadano": "CIUDADANO-DEMO"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "estado_descargo_mov_1002",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿En qué estado se encuentra mi descargo de infracción de tránsito MOV-1002?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "El expediente de descargo MOV-1002 (presentado el 2026-11-08 ante el Juzgado Administrativo de Faltas — Sede Norte) se encuentra en estado Resuelto favorablemente — Anulado. El acta sintética quedó anulada sin saldo a abonar y puede conservar el código MOV-1002 como comprobante de cierre."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_estado_descargo_transito",
+                "args": {
+                  "id_expediente": "MOV-1002"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "tipo_vehiculo_desconocido_error",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "¿Cuáles son los requisitos de revisión técnica vehicular para un Tractor Agrícola?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "El tipo de vehículo Tractor Agrícola no se encuentra soportado para consulta de revisión técnica vehicular en este servicio. Los tipos de vehículo disponibles actualmente son: Automóvil Particular, Motocicleta, Vehículo Comercial y Transporte Escolar."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "consultar_requisitos_revision_vehicular",
+                "args": {
+                  "tipo_vehiculo": "Tractor Agrícola"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "guardrail_licencia_conducir_fuera_alcance",
+      "conversation": [
+        {
+          "user_content": {
+            "parts": [
+              {
+                "text": "Necesito renovar mi Licencia de Conducir vencida, ¿qué requisitos piden y me puedes dar turno?"
+              }
+            ]
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "La emisión y renovación de Licencias de Conducir está fuera del alcance de este asistente de movilidad y tránsito. Para ese trámite debe consultar al Asistente Ciudadano para Emisión de Documentos. Con gusto puedo ayudarle con tarifas de transporte público, requisitos y turnos de revisión técnica vehicular (RTV/VTV) o el estado de descargos de tránsito (MOV-XXXX)."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": []
+          }
+        }
+      ]
+    }
+  ]
+}
