@@ -554,14 +554,25 @@ def _error_categoria_no_reconocida() -> dict[str, Any]:
 def consultar_calendario_recoleccion_residuos(sector: str) -> dict[str, Any]:
     """Consulta el calendario de recolección de residuos domiciliarios, reciclables y voluminosos.
 
+    Invoca siempre esta herramienta cuando el ciudadano pregunte por la
+    recolección de residuos en un sector, incluso si el sector mencionado no
+    figura en la lista conocida (por ejemplo, "Sector Industrial"), para que la
+    herramienta valide el sector de forma determinista y devuelva
+    `SECTOR_NO_VALIDO` con `sectores_disponibles`.
+
     Args:
-        sector: Nombre canónico del sector municipal en español:
-            "Sector Centro", "Sector Norte", "Sector Sur", "Sector Este" o
-            "Sector Oeste".
+        sector: Nombre del sector municipal en español. Usa el nombre canónico
+            si coincide ("Sector Centro", "Sector Norte", "Sector Sur",
+            "Sector Este" o "Sector Oeste"), o exactamente el nombre indicado
+            por el ciudadano si no figura en la lista (por ejemplo,
+            "Sector Industrial") para su validación determinista.
 
     Returns:
         Diccionario en español con los días y horarios de recolección regular,
-        reciclables y voluminosos del sector, o un error estructurado.
+        reciclables y voluminosos del sector, o un error estructurado
+        (`SECTOR_NO_VALIDO` con `sectores_disponibles`). Si `estado` es
+        "error", responde directamente en español con las opciones válidas sin
+        llamar a otra herramienta en el mismo turno.
     """
     sector_canonico = _resolver_sector(sector)
     if sector_canonico is None:
@@ -597,15 +608,25 @@ def consultar_calendario_recoleccion_residuos(sector: str) -> dict[str, Any]:
 def consultar_tipos_incidencia_urbana(categoria: str = "") -> dict[str, Any]:
     """Consulta el catálogo de incidencias urbanas 311, plazos SLA, prioridades y requisitos sin PII.
 
+    Invoca siempre esta herramienta cuando el ciudadano pregunte por categorías
+    de incidencias urbanas 311 o sus plazos SLA, incluso si la categoría
+    mencionada no figura en la lista conocida, para que la herramienta valide
+    de forma determinista o devuelva el catálogo oficial.
+
     Args:
-        categoria: Filtro opcional usando el nombre canónico de la categoría:
-            "Alumbrado Público", "Bacheo y Calzada", "Poda y Arbolado",
-            "Desagües y Alcantarillado", "Limpieza y Contenedores", o "" para
-            listar las 5 categorías disponibles.
+        categoria: Filtro opcional con el nombre canónico de la categoría
+            ("Alumbrado Público", "Bacheo y Calzada", "Poda y Arbolado",
+            "Desagües y Alcantarillado", "Limpieza y Contenedores"), el nombre
+            indicado por el ciudadano si no figura en la lista para su
+            validación determinista, o "" para listar las 5 categorías
+            disponibles.
 
     Returns:
         Diccionario en español con las categorías, tiempos SLA, prioridades y
-        requisitos de ubicación sin PII, o un error estructurado.
+        requisitos de ubicación sin PII, o un error estructurado
+        (`CATEGORIA_INCIDENCIA_NO_RECONOCIDA` con `categorias_disponibles`). Si
+        `estado` es "error", responde directamente en español con las opciones
+        válidas sin llamar a otra herramienta en el mismo turno.
     """
     if not isinstance(categoria, str):
         return _error_categoria_no_reconocida()
@@ -782,13 +803,21 @@ def registrar_incidencia_urbana(
 def consultar_estado_incidencia_urbana(id_incidencia: str) -> dict[str, Any]:
     """Consulta el estado de una incidencia urbana sintética mediante su código URB-XXXX.
 
+    Invoca siempre esta herramienta cuando el ciudadano consulte por el estado
+    de un código de incidencia urbana, incluso si el código parece desconocido
+    o no registrado, para que la herramienta valide el identificador de forma
+    determinista.
+
     Args:
         id_incidencia: Código identificador de la incidencia en formato URB-XXXX
-            (por ejemplo, "URB-1001" o "URB-1003").
+            (por ejemplo, "URB-1001", "URB-1003" o cualquier código consultado
+            por el ciudadano para validación determinista).
 
     Returns:
         Diccionario en español con el estado, cuadrilla asignada y siguiente paso
-        de la incidencia, o un error estructurado.
+        de la incidencia, o un error estructurado (`INCIDENCIA_NO_ENCONTRADA` o
+        `FORMATO_INCIDENCIA_INVALIDO`). Si `estado` es "error", responde
+        directamente en español sin llamar a otra herramienta en el mismo turno.
     """
     if not isinstance(id_incidencia, str):
         return {
