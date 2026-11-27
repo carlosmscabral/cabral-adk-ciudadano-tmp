@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voz Urbana 311 — Asistente Ciudadano Gemini Live</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-brand">
+      <span class="badge-311" aria-hidden="true">311</span>
+      <div>
+        <h1>Asistente Ciudadano de Voz Urbana</h1>
+        <p class="subtitle">Atención municipal por voz en español · Gemini Live</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="status-badge" class="status-pill status-idle" role="status" aria-live="polite">Desconectado</span>
+      <span id="session-timer" class="timer-pill" aria-label="Tiempo restante de sesión">05:00</span>
+      <button id="logout-btn" class="btn btn-ghost hidden" type="button">Cerrar sesión</button>
+    </div>
+  </header>
+
+  <section class="pii-banner" role="note" aria-label="Aviso de privacidad Zero-PII">
+    <strong>Privacidad Zero-PII y audio efímero:</strong>
+    Esta demostración 311 utiliza datos sintéticos y no graba ni almacena tu audio.
+    No dictes DNI, teléfonos, correos ni tu dirección particular; indica solo una esquina o plaza pública.
+    Ante emergencias de riesgo vital, cables con chispas o fuga de gas, llama al <strong>911</strong>.
+  </section>
+
+  <div id="warning-banner" class="warning-banner hidden" role="alert"></div>
+
+  <main class="console-grid">
+    <section class="panel controls-panel" aria-label="Control de voz">
+      <h2>Consola de Voz</h2>
+      <p class="panel-hint">
+        Pulsa el botón para hablar en español sobre recolección de residuos, catálogo 311,
+        reportes urbanos o estado de tickets <code>URB-1001</code> a <code>URB-1004</code>.
+        Puedes interrumpir al asistente en cualquier momento hablando encima.
+      </p>
+
+      <div class="voice-controls">
+        <button id="mic-toggle-btn" class="btn btn-primary btn-mic" type="button" disabled>
+          Conectar micrófono
+        </button>
+      </div>
+
+      <form id="text-form" class="text-fallback-form" autocomplete="off">
+        <label for="text-input" class="sr-only">Mensaje alternativo de texto</label>
+        <input
+          id="text-input"
+          type="text"
+          maxlength="300"
+          placeholder="O escribe una consulta breve en español..."
+          disabled
+        />
+        <button id="text-send-btn" class="btn btn-secondary" type="submit" disabled>Enviar</button>
+      </form>
+
+      <div class="quick-prompts">
+        <span class="quick-label">Ejemplos sintéticos:</span>
+        <button type="button" class="chip" data-prompt="¿Qué días pasa la recolección de residuos en Sector Norte?">Residuos Sector Norte</button>
+        <button type="button" class="chip" data-prompt="¿Cuál es el estado de la incidencia URB-1001?">Estado URB-1001</button>
+        <button type="button" class="chip" data-prompt="Quiero reportar una luminaria apagada de Alumbrado Público en Sector Centro, Esquina Plaza Central.">Reportar luminaria</button>
+      </div>
+    </section>
+
+    <section class="panel transcript-panel" aria-label="Transcripción en vivo">
+      <div class="panel-header">
+        <h2>Transcripción en vivo</h2>
+        <button id="clear-transcript-btn" class="btn btn-ghost btn-sm" type="button">Limpiar</button>
+      </div>
+      <div id="transcript-list" class="transcript-list" aria-live="polite">
+        <p class="empty-state">Conecta el micrófono para iniciar una conversación 311 en español.</p>
+      </div>
+    </section>
+
+    <section class="panel cards-panel" aria-label="Comprobantes y tarjetas de servicio">
+      <div class="panel-header">
+        <h2>Comprobantes 311 en pantalla</h2>
+      </div>
+      <div id="cards-list" class="cards-list" aria-live="polite">
+        <p class="empty-state">Los comprobantes de incidencias (INC-20261201-XXXX), tickets URB y calendarios aparecerán aquí automáticamente.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="pin-overlay" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <div class="modal-card">
+      <h2 id="pin-title">Acceso Demo — Voz Urbana 311</h2>
+      <p class="modal-desc">
+        Ingresa el código PIN de demostración para habilitar el micrófono y la sesión de voz en tiempo real.
+      </p>
+      <form id="pin-form" autocomplete="off">
+        <label for="pin-input" class="field-label">Código PIN</label>
+        <input
+          id="pin-input"
+          name="pin"
+          type="password"
+          inputmode="text"
+          maxlength="64"
+          required
+          placeholder="Ingresa el PIN de demo"
+        />
+        <p id="pin-error" class="error-text hidden" role="alert"></p>
+        <button id="pin-submit-btn" class="btn btn-primary btn-block" type="submit">Ingresar</button>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

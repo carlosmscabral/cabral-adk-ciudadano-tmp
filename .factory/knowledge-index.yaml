@@ -12,6 +12,7 @@ knowledge_files:
 - .factory/knowledge/decisions/ADR-004-committed-uv-lock-reproducible-builds.md
 - .factory/knowledge/decisions/ADR-005-persistent-non-ci-naming-and-ge-registry.md
 - .factory/knowledge/decisions/ADR-006-least-privilege-runtime-sa-and-otlp-traces.md
+- .factory/knowledge/decisions/ADR-007-gemini-live-cloud-run-runtime.md
 - .factory/knowledge/sdd/wave-2-10-agents-sdd.md
 - .factory/knowledge/glossary.md
 - .factory/waves/wave-1.yaml

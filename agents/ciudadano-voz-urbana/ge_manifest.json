@@ -1,0 +1,49 @@
+{
+  "schema_version": "1",
+  "export_mode": "a2a",
+  "display_name": "Asistente Ciudadano de Voz Urbana 311",
+  "description": "Asistente ciudadano conversacional por voz en español (Gemini Live sobre Cloud Run) para consultar calendarios de recolección de residuos por sector, catálogo y plazos SLA de incidencias urbanas 311, registrar reportes deterministas INC-20261201-XXXX y consultar estado de incidencias sintéticas URB-XXXX.",
+  "gemini_enterprise": {
+    "project_id": "cabral-adk-ciudadano",
+    "location": "global",
+    "app_id": "adk-factory-ge-app",
+    "assistant_id": "default_assistant"
+  },
+  "a2a": {
+    "url": "https://ciudadano-voz-urbana-427709713022.us-central1.run.app/a2a/app",
+    "protocol_version": "0.3.0",
+    "version": "0.1.0",
+    "streaming": true,
+    "default_input_modes": [
+      "text/plain"
+    ],
+    "default_output_modes": [
+      "text/plain"
+    ],
+    "skills": [
+      {
+        "id": "recoleccion-residuos-311",
+        "name": "Calendario de Recolección de Residuos",
+        "description": "Consulta días y horarios sintéticos de recolección domiciliaria, reciclables y voluminosos por sector municipal.",
+        "tags": [
+          "ciudadano",
+          "voz-urbana",
+          "residuos",
+          "311"
+        ]
+      },
+      {
+        "id": "incidencias-urbanas-311",
+        "name": "Catálogo, Registro y Seguimiento de Incidencias 311",
+        "description": "Consulta plazos SLA, registra reportes urbanos deterministas INC-20261201-XXXX sin PII y verifica estado de tickets sintéticos URB-XXXX.",
+        "tags": [
+          "ciudadano",
+          "voz-urbana",
+          "incidencias",
+          "311"
+        ]
+      }
+    ]
+  },
+  "tool_authorizations": []
+}
