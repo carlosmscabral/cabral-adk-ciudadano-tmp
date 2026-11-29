@@ -15,10 +15,12 @@ from scripts.validate_monorepo import (
     NESTED_VALIDATE_ENV,
     AgentTarget,
     discover_agent_targets,
+    is_live_cloud_run_target,
     main,
     validate_ai_instruction_parity,
     validate_dockerfile,
     validate_ge_manifest,
+    validate_live_cloud_run_contract,
     validate_monorepo,
     validate_no_pii_or_secrets,
     validate_prohibited_files_and_symlinks,
@@ -655,3 +657,130 @@ def test_prompts_and_eval_contracts_support_pt_br_directives(tmp_path: pathlib.P
         encoding="utf-8",
     )
     assert validate_prompts_and_eval_contracts(target) == []
+
+
+# ---------------------------------------------------------------------------
+# ADR-007 Opt-In Cloud Run / Gemini Live L1 Contract Tests
+# ---------------------------------------------------------------------------
+
+
+def _write_live_cloud_run_agent(base_dir: pathlib.Path, *, repo_root: pathlib.Path) -> None:
+    """Creates a compliant opt-in Cloud Run Gemini Live agent under `base_dir`."""
+    _write_agent_layout(
+        base_dir,
+        token="live-agent",
+        ge_manifest=COMPLIANT_A2A_MANIFEST,
+    )
+    (base_dir / "agents-cli-manifest.yaml").write_text(
+        'name: "live-agent"\n'
+        'agent_directory: "app"\n'
+        'base_template: "adk_python"\n'
+        "create_params:\n"
+        '  deployment_target: "cloud_run"\n'
+        "  live_bidi: true\n",
+        encoding="utf-8",
+    )
+    (base_dir / "app" / "config.py").write_text(
+        'import os\nLIVE_LOCATION = os.environ.get("LIVE_LOCATION", "us-central1")\n',
+        encoding="utf-8",
+    )
+    (base_dir / "app" / "auth.py").write_text("AUTH_ENABLED = True\n", encoding="utf-8")
+    (base_dir / "app" / "live_ws.py").write_text(
+        "RUN_CFG = dict(save_live_blob=False)\n",
+        encoding="utf-8",
+    )
+    root_a2a = repo_root / "app" / "app_utils" / "a2a.py"
+    a2a_bytes = root_a2a.read_bytes() if root_a2a.is_file() else b"# synthetic a2a\n"
+    (base_dir / "app" / "app_utils" / "a2a.py").write_bytes(a2a_bytes)
+
+    static_dir = base_dir / "app" / "static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+    for fname in (
+        "index.html",
+        "app.js",
+        "pcm-capture-worklet.js",
+        "pcm-playback-worklet.js",
+        "styles.css",
+    ):
+        (static_dir / fname).write_text("/* synthetic */\n", encoding="utf-8")
+    (base_dir / "uv.lock").write_text('version = 1\n', encoding="utf-8")
+    (base_dir / "tests" / "test_live_ws_protocol.py").write_text(
+        "def test_live_ws_marker() -> None:\n"
+        "    # exercises live_ws websocket_connect contract\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+
+
+def test_live_cloud_run_opt_in_passes_and_non_opt_in_keeps_agent_engine_rule(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Verifies opt-in Live/Cloud-Run target passes while standard sub-agents stay strict."""
+    repo = _create_synthetic_monorepo(tmp_path, agent_slugs=("std-agent",))
+    (repo / "app" / "app_utils" / "a2a.py").write_text("# root a2a\n", encoding="utf-8")
+    live_dir = repo / "agents" / "live-voice-agent"
+    _write_live_cloud_run_agent(live_dir, repo_root=repo)
+
+    live_target = AgentTarget(
+        name="agents/live-voice-agent",
+        path=live_dir,
+        is_root=False,
+        slug="live-voice-agent",
+    )
+    std_target = AgentTarget(
+        name="agents/std-agent",
+        path=repo / "agents" / "std-agent",
+        is_root=False,
+        slug="std-agent",
+    )
+    assert is_live_cloud_run_target(live_target) is True
+    assert is_live_cloud_run_target(std_target) is False
+    assert validate_live_cloud_run_contract(live_target, repo) == []
+
+    report = validate_monorepo(repo, run_root_pytest=False, run_agent_pytest=True)
+    assert report.ok, f"Unexpected errors: {report.errors}"
+
+
+def test_live_cloud_run_contract_fails_closed_on_violations(tmp_path: pathlib.Path) -> None:
+    """Verifies ADR-007 Live opt-in checks catch Node artifacts, global LIVE_LOCATION, audio persistence, a2a drift, and Markdown prompts."""
+    repo = _create_synthetic_monorepo(tmp_path, agent_slugs=())
+    (repo / "app" / "app_utils" / "a2a.py").write_text("# root a2a\n", encoding="utf-8")
+    live_dir = repo / "agents" / "live-voice-agent"
+    _write_live_cloud_run_agent(live_dir, repo_root=repo)
+
+    # Introduce violations across each Live contract invariant.
+    (live_dir / "app" / "static" / "pcm-playback-worklet.js").unlink()
+    (live_dir / "package.json").write_text('{"name": "bad"}\n', encoding="utf-8")
+    (live_dir / "app" / "app_utils" / "a2a.py").write_text("# drifted\n", encoding="utf-8")
+    (live_dir / "app" / "config.py").write_text(
+        'import os\nLIVE_LOCATION = os.environ.get("LIVE_LOCATION", "global")\n',
+        encoding="utf-8",
+    )
+    (live_dir / "app" / "live_ws.py").write_text(
+        "RUN_CFG = dict(save_live_blob=True)\n",
+        encoding="utf-8",
+    )
+    (live_dir / "app" / "prompts.py").write_text(
+        'AGENT_DESCRIPTION = "Asistente de voz."\n'
+        'SYSTEM_INSTRUCTION = "## Reglas **negrita** https://ejemplo.invalid\\n'
+        "Sin llamar a ninguna herramienta. Validación determinista. "
+        'Si estado error sin realizar una segunda llamada."\n',
+        encoding="utf-8",
+    )
+    (live_dir / "tests" / "test_live_ws_protocol.py").unlink()
+
+    live_target = AgentTarget(
+        name="agents/live-voice-agent",
+        path=live_dir,
+        is_root=False,
+        slug="live-voice-agent",
+    )
+    errors = validate_live_cloud_run_contract(live_target, repo)
+    joined = "\n".join(errors)
+    assert "pcm-playback-worklet.js" in joined
+    assert "package.json" in joined
+    assert "a2a.py" in joined
+    assert "LIVE_LOCATION" in joined
+    assert "save_live_blob=False" in joined
+    assert "speech-first" in joined
+    assert "WebSocket L1 tests" in joined

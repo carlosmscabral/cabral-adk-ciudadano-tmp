@@ -63,6 +63,46 @@ REQUIRED_DIRS = (
     "evals",
 )
 
+LIVE_REQUIRED_FILES = (
+    "app/live_ws.py",
+    "app/auth.py",
+    "app/app_utils/a2a.py",
+    "app/static/index.html",
+    "app/static/app.js",
+    "app/static/pcm-capture-worklet.js",
+    "app/static/pcm-playback-worklet.js",
+    "app/static/styles.css",
+    "uv.lock",
+)
+
+NODE_FORBIDDEN_FILES = frozenset(
+    {
+        "package.json",
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+    }
+)
+NODE_DOCKERFILE_RE = re.compile(
+    r"^\s*FROM\s+[^\n]*\bnode\b|\b(?:npm|npx|yarn|pnpm)\s+",
+    re.IGNORECASE | re.MULTILINE,
+)
+_MANIFEST_CLOUD_RUN_RE = re.compile(
+    r'^\s*deployment_target\s*:\s*["\']?cloud_run["\']?\s*(?:#.*)?$',
+    re.MULTILINE,
+)
+_MANIFEST_LIVE_BIDI_RE = re.compile(
+    r"^\s*live_bidi\s*:\s*true\s*(?:#.*)?$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_LIVE_LOCATION_GLOBAL_DEFAULT_RE = re.compile(
+    r'LIVE_LOCATION["\']?\s*,\s*["\']global["\']',
+    re.IGNORECASE,
+)
+_SPEECH_MARKDOWN_HEADING_RE = re.compile(r"^\s*#{1,6}\s+\S", re.MULTILINE)
+_SPEECH_MARKDOWN_BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
+_SPEECH_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+
 SKIP_WALK_DIRS = frozenset(
     {
         ".git",
@@ -1036,6 +1076,132 @@ def run_isolated_pytest(
     return []
 
 
+def is_live_cloud_run_target(target: AgentTarget) -> bool:
+    """Returns True when an agent opts into Cloud Run Live bidi profile via agents-cli-manifest.yaml."""
+    if target.is_root:
+        return False
+    manifest_path = target.path / "agents-cli-manifest.yaml"
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        return False
+    text = manifest_path.read_text(encoding="utf-8", errors="ignore")
+    return bool(
+        _MANIFEST_CLOUD_RUN_RE.search(text) and _MANIFEST_LIVE_BIDI_RE.search(text)
+    )
+
+
+def validate_live_cloud_run_contract(
+    target: AgentTarget,
+    repo_root: pathlib.Path,
+) -> list[str]:
+    """Validates opt-in ADR-007 Cloud Run Gemini Live contract for `agents/<slug>/`."""
+    errors: list[str] = []
+    prefix = f"[{target.name}]"
+
+    for rel_file in LIVE_REQUIRED_FILES:
+        if not (target.path / rel_file).is_file():
+            errors.append(
+                f"{prefix} Live/Cloud-Run contract missing required file: {rel_file}"
+            )
+
+    # Enforce zero Node.js/npm artifacts in the agent tree and Dockerfile.
+    for dirpath, dirnames, filenames in os.walk(target.path, followlinks=False):
+        current_dir = pathlib.Path(dirpath)
+        kept: list[str] = []
+        for dirname in sorted(dirnames):
+            if dirname in SKIP_WALK_DIRS:
+                continue
+            if dirname == "node_modules":
+                rel = (current_dir / dirname).relative_to(target.path)
+                errors.append(
+                    f"{prefix} Live/Cloud-Run contract forbids Node/npm directory: {rel}/"
+                )
+                continue
+            kept.append(dirname)
+        dirnames[:] = kept
+
+        for filename in sorted(filenames):
+            if filename in NODE_FORBIDDEN_FILES:
+                rel = (current_dir / filename).relative_to(target.path)
+                errors.append(
+                    f"{prefix} Live/Cloud-Run contract forbids Node/npm artifact: {rel}"
+                )
+
+    dockerfile_path = target.path / "Dockerfile"
+    if dockerfile_path.is_file():
+        df_text = dockerfile_path.read_text(encoding="utf-8", errors="ignore")
+        df_instructions = "\n".join(_parse_dockerfile_instructions(df_text))
+        if NODE_DOCKERFILE_RE.search(df_instructions):
+            errors.append(
+                f"{prefix} Live/Cloud-Run Dockerfile must not use Node/npm build stages."
+            )
+
+    # Verify hardened a2a.py parity with root app/app_utils/a2a.py when root exists.
+    root_a2a = repo_root / "app" / "app_utils" / "a2a.py"
+    agent_a2a = target.path / "app" / "app_utils" / "a2a.py"
+    if root_a2a.is_file() and agent_a2a.is_file():
+        if agent_a2a.read_bytes() != root_a2a.read_bytes():
+            errors.append(
+                f"{prefix} Live/Cloud-Run app/app_utils/a2a.py must be byte-identical to root app/app_utils/a2a.py."
+            )
+
+    # Verify regional LIVE_LOCATION (never default to global) in app/config.py.
+    config_path = target.path / "app" / "config.py"
+    if config_path.is_file():
+        cfg_text = config_path.read_text(encoding="utf-8", errors="ignore")
+        if "LIVE_LOCATION" not in cfg_text:
+            errors.append(
+                f"{prefix} Live/Cloud-Run app/config.py must define LIVE_LOCATION regional config."
+            )
+        elif _LIVE_LOCATION_GLOBAL_DEFAULT_RE.search(cfg_text):
+            errors.append(
+                f"{prefix} Live/Cloud-Run app/config.py must not default LIVE_LOCATION to 'global'."
+            )
+
+    # Verify zero audio persistence flag in app/live_ws.py.
+    live_ws_path = target.path / "app" / "live_ws.py"
+    if live_ws_path.is_file():
+        ws_text = live_ws_path.read_text(encoding="utf-8", errors="ignore")
+        if "save_live_blob=False" not in ws_text:
+            errors.append(
+                f"{prefix} Live/Cloud-Run app/live_ws.py must set save_live_blob=False."
+            )
+
+    # Verify speech-first prompt hygiene (no Markdown headers, bold, or URLs).
+    prompts_path = target.path / "app" / "prompts.py"
+    if prompts_path.is_file():
+        prompt_vars, parse_errs = _extract_string_assignments(
+            prompts_path.read_text(encoding="utf-8", errors="ignore"),
+            str(prompts_path),
+        )
+        if not parse_errs:
+            system_instruction = prompt_vars.get("SYSTEM_INSTRUCTION", "")
+            if (
+                _SPEECH_MARKDOWN_HEADING_RE.search(system_instruction)
+                or _SPEECH_MARKDOWN_BOLD_RE.search(system_instruction)
+                or _SPEECH_URL_RE.search(system_instruction)
+            ):
+                errors.append(
+                    f"{prefix} Live/Cloud-Run SYSTEM_INSTRUCTION must be speech-first "
+                    "(no Markdown headings, bold formatting, or URLs)."
+                )
+
+    # Verify offline WebSocket L1 tests are present.
+    tests_dir = target.path / "tests"
+    has_ws_test = False
+    if tests_dir.is_dir():
+        for test_file in sorted(tests_dir.rglob("test_*.py")):
+            t_text = test_file.read_text(encoding="utf-8", errors="ignore")
+            if "websocket_connect" in t_text or "live_ws" in t_text:
+                has_ws_test = True
+                break
+    if not has_ws_test:
+        errors.append(
+            f"{prefix} Live/Cloud-Run contract requires offline WebSocket L1 tests under tests/."
+        )
+
+    return errors
+
+
 def validate_monorepo(
     repo_root: pathlib.Path,
     *,
@@ -1075,11 +1241,15 @@ def validate_monorepo(
             for err in validate_dockerfile(dockerfile_path):
                 report.errors.append(f"[{target.name}] {err}")
 
+        is_live_cloud_run = is_live_cloud_run_target(target)
+        if is_live_cloud_run:
+            report.errors.extend(validate_live_cloud_run_contract(target, resolved_root))
+
         manifest_path = target.path / "ge_manifest.json"
         if manifest_path.is_file():
             ge_errs, ge_warns = validate_ge_manifest(
                 manifest_path,
-                require_agent_engine=not target.is_root,
+                require_agent_engine=(not target.is_root and not is_live_cloud_run),
                 ge_export_script=ge_export_script,
                 require_ge_export_script=require_ge_export_script,
             )
