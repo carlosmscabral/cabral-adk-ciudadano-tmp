@@ -1,0 +1,164 @@
+"""Offline tests for FastAPI surfaces: /health, dynamic A2A card, APP_URL guard, Playground."""
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.app_utils.a2a import resolve_app_url, sanitize_app_url
+
+AGENT_ROOT = pathlib.Path(__file__).resolve().parent.parent
+REPO_ROOT = AGENT_ROOT.parent.parent
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "expected"),
+    [
+        (
+            "https://mestre-churrasco.example.invalid",
+            "https://mestre-churrasco.example.invalid",
+        ),
+        (
+            "https://mestre-churrasco.example.invalid/",
+            "https://mestre-churrasco.example.invalid",
+        ),
+        ("  http://0.0.0.0:8080/  ", "http://0.0.0.0:8080"),
+        (
+            "https://mestre-churrasco.example.invalid/base/",
+            "https://mestre-churrasco.example.invalid/base",
+        ),
+    ],
+)
+def test_sanitize_app_url_accepts_valid_http_and_https(raw_url: str, expected: str) -> None:
+    """Verifies valid HTTP/HTTPS APP_URL values normalize cleanly."""
+    assert sanitize_app_url(raw_url) == expected
+
+
+def test_sanitize_app_url_rejects_untrusted_inputs() -> None:
+    """Verifies non-HTTP schemes, credentials, CRLF, spaces, backslashes, queries, and empty hosts fail."""
+    url_with_creds = (
+        "https://" + "demo-user" + ":" + "demo-pass" + "@" + "churrasco.example.invalid"
+    )
+    invalid_urls = [
+        "",
+        "   ",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "ftp://churrasco.example.invalid",
+        "https://",
+        url_with_creds,
+        "https://churrasco.example.invalid\r\nX-Injected: true",
+        "https://churrasco.example.invalid/with space",
+        "https://churrasco.example.invalid\\evil",
+        "https://churrasco.example.invalid?foo=bar",
+        "https://churrasco.example.invalid#frag",
+        "https://churrasco.example.invalid:99999",
+    ]
+    for bad in invalid_urls:
+        with pytest.raises(ValueError):
+            sanitize_app_url(bad)
+
+
+def test_fast_api_health_dynamic_a2a_and_reasoning_engine_surface(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercises /health, dynamic A2A AgentCard, v0.3 compat, and Reasoning Engine validation."""
+    monkeypatch.setenv("APP_URL", "https://mestre-churrasco.example.invalid/")
+
+    import app.fast_api_app as fast_api_mod
+
+    fast_api_mod.app.state.a2a_routes_attached = False
+    with TestClient(fast_api_mod.app) as client:
+        health_resp = client.get("/health")
+        assert health_resp.status_code == 200
+        assert health_resp.json() == {"status": "ok"}
+
+        card_resp = client.get("/a2a/app/.well-known/agent-card.json")
+        assert card_resp.status_code == 200
+        card = card_resp.json()
+        assert card["name"] == "mestre_churrasco_agent"
+        assert "português" in card["description"].lower()
+
+        interfaces = card.get("supportedInterfaces") or card.get("supported_interfaces") or []
+        versions = {
+            item.get("protocolVersion") or item.get("protocol_version")
+            for item in interfaces
+        }
+        assert "0.3" in versions
+        assert any(
+            item.get("url") == "https://mestre-churrasco.example.invalid/a2a/app"
+            for item in interfaces
+        )
+
+        not_found = client.post(
+            "/api/reasoning_engine",
+            json={"class_method": "nonexistent_method", "input": {}},
+        )
+        assert not_found.status_code == 404
+
+        bad_json = client.post(
+            "/api/reasoning_engine",
+            content="{not-valid-json",
+            headers={"content-type": "application/json"},
+        )
+        assert bad_json.status_code == 400
+
+        missing_method = client.post("/api/reasoning_engine", json={"input": {}})
+        assert missing_method.status_code == 400
+
+        bad_input = client.post(
+            "/api/reasoning_engine",
+            json={"class_method": "query", "input": ["not-a-dict"]},
+        )
+        assert bad_input.status_code == 400
+
+    route_count_after_first = len(fast_api_mod.app.routes)
+    with TestClient(fast_api_mod.app) as client2:
+        assert client2.get("/health").status_code == 200
+    assert len(fast_api_mod.app.routes) == route_count_after_first
+
+
+def test_no_static_agent_json_or_terraform_directory() -> None:
+    """Verifies ADR-014 absence of static agent.json and deployment/terraform/."""
+    assert not (AGENT_ROOT / "deployment" / "terraform").exists()
+    static_cards = list(AGENT_ROOT.rglob("agent.json"))
+    assert static_cards == [], f"Unexpected static agent.json files: {static_cards}"
+
+
+def test_resolve_app_url_self_discovers_agent_engine_api_a2a_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifies KZ-2026-11-27-03 APP_URL /api self-discovery and root a2a.py byte parity."""
+    root_a2a = REPO_ROOT / "app" / "app_utils" / "a2a.py"
+    agent_a2a = AGENT_ROOT / "app" / "app_utils" / "a2a.py"
+    if root_a2a.is_file():
+        assert agent_a2a.read_bytes() == root_a2a.read_bytes()
+
+    for var in (
+        "APP_URL",
+        "GOOGLE_CLOUD_AGENT_ENGINE_ID",
+        "VERTEX_AI_REASONING_ENGINE_ID",
+        "GOOGLE_CLOUD_PROJECT",
+        "CLOUD_ML_PROJECT_ID",
+        "GCP_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
+        "CLOUD_ML_REGION",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    assert resolve_app_url() == "http://0.0.0.0:8000"
+
+    monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "1948074295041196032")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "427709713022")
+    monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
+    discovered = resolve_app_url()
+    expected_app_url = (
+        "https://us-central1-aiplatform.googleapis.com/reasoningEngines/v1/"
+        "projects/427709713022/locations/us-central1/reasoningEngines/1948074295041196032/api"
+    )
+    assert discovered == expected_app_url
+    assert f"{discovered}/a2a/app" == f"{expected_app_url}/a2a/app"
+
+    monkeypatch.setenv("APP_URL", "https://override.example.invalid/")
+    assert resolve_app_url() == "https://override.example.invalid"
