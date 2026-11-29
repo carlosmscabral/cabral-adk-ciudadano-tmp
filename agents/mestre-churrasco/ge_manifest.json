@@ -1,0 +1,16 @@
+{
+  "schema_version": "1",
+  "export_mode": "agent_engine",
+  "display_name": "Mestre Churrasqueiro — Assistente de Churrasco",
+  "description": "Assistente em português do Brasil para calcular listas simuladas de compras para churrasco, consultar guia de cortes e pontos na brasa, montar cronogramas deterministas de brasa CHUR-YYYYMMDD-XXXX com segurança contra fogo e sugerir acompanhamentos e harmonizações.",
+  "gemini_enterprise": {
+    "project_id": "cabral-adk-ciudadano",
+    "location": "global",
+    "app_id": "adk-factory-ge-app",
+    "assistant_id": "default_assistant"
+  },
+  "agent_engine": {
+    "reasoning_engine_resource": "projects/cabral-adk-ciudadano/locations/us-central1/reasoningEngines/0000000000000000000"
+  },
+  "tool_authorizations": []
+}

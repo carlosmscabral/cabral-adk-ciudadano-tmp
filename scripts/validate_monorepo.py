@@ -174,22 +174,28 @@ UVICORN_SHELL_RE = re.compile(r"\buvicorn\s+app\.fast_api_app:app\b")
 UVICORN_EXEC_RE = re.compile(r'"uvicorn"\s*,\s*"app\.fast_api_app:app"')
 CHOWN_CODE_RE = re.compile(r"\bchown\b[^\n]*\s/code(?:/|\b)")
 
-# EVAL-01 / EVAL-02 / EVAL-03 prompt hygiene patterns
+# EVAL-01 / EVAL-02 / EVAL-03 prompt hygiene patterns (ES + PT-BR)
 _EVAL_01_ZERO_TOOL_PII_RE = re.compile(
-    r"sin\s+(?:llamar|invocar)\s+(?:(?:a\s+)?ninguna\s+herramienta|herramientas)",
+    r"sin\s+(?:llamar|invocar)\s+(?:(?:a\s+)?ninguna\s+herramienta|herramientas)"
+    r"|sem\s+(?:chamar|invocar)\s+(?:(?:a\s+)?nenhuma\s+ferramenta|ferramentas)",
     re.IGNORECASE,
 )
-_EVAL_02_STATE_ERROR_RE = re.compile(r"estado[^\n.]*error", re.IGNORECASE)
+_EVAL_02_STATE_ERROR_RE = re.compile(r"estado[^\n.]*error?", re.IGNORECASE)
 _EVAL_02_STOP_SECOND_CALL_RE = re.compile(
     r"sin\s+realizar\s+(?:una\s+)?segunda\s+llamada"
     r"|no\s+invoques\s+(?:otra|una\s+segunda)\s+herramienta"
     r"|sin\s+(?:llamar|invocar)[^\n.]*adicional"
     r"|no\s+realices\s+(?:una\s+)?segunda\s+llamada"
-    r"|no\s+llames\s+a\s+otra\s+herramienta",
+    r"|no\s+llames\s+a\s+otra\s+herramienta"
+    r"|sem\s+realizar\s+(?:uma\s+)?segunda\s+chamada"
+    r"|n[aã]o\s+(?:invoque|chame)\s+(?:outra|uma\s+segunda)\s+ferramenta"
+    r"|sem\s+(?:chamar|invocar)[^\n.]*adicional"
+    r"|n[aã]o\s+fa[cç]a\s+(?:uma\s+)?segunda\s+chamada",
     re.IGNORECASE,
 )
 _EVAL_03_ALWAYS_INVOKE_RE = re.compile(
-    r"debes\s+invocar\s+igualmente|invoca\s+siempre|invocar\s+siempre|validaci[oó]n\s+determinista",
+    r"debes\s+invocar\s+igualmente|invoca\s+siempre|invocar\s+siempre|validaci[oó]n\s+determinista"
+    r"|deve\s+invocar\s+igualmente|invoque\s+sempre|invocar\s+sempre|valida[cç][aã]o\s+determin[ií]stica|valida[cç][aã]o\s+determinista",
     re.IGNORECASE,
 )
 
@@ -198,7 +204,7 @@ _SYNTHETIC_ID_RE = re.compile(r"^[A-Z]{2,5}-\d{4}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HHMM_TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 _SYNTHETIC_REF_PREFIX_RE = re.compile(
-    r"^(?:CIUDADANO|ESTUDIANTE|POSTULANTE|FAMILIA|ALUMNO|TRABAJADOR|DEMO|TEST|REF)-",
+    r"^(?:CIUDADANO|ESTUDIANTE|POSTULANTE|FAMILIA|ALUMNO|TRABAJADOR|ANFITRIAO|CHURRASCO|CONVIDADO|DEMO|TEST|REF)-",
     re.IGNORECASE,
 )
 _NEGATIVE_CASE_KEYWORDS = (
@@ -206,13 +212,21 @@ _NEGATIVE_CASE_KEYWORDS = (
     "invalida",
     "desconocido",
     "desconocida",
+    "desconhecido",
+    "desconhecida",
     "no_reconocido",
     "no_reconocida",
+    "nao_reconhecido",
+    "nao_reconhecida",
     "no_encontrado",
     "no_encontrada",
+    "nao_encontrado",
+    "nao_encontrada",
     "error",
+    "erro",
     "inexistente",
     "rechazo",
+    "recusa",
     "pii",
     "emergencia",
 )

@@ -636,6 +636,29 @@ def test_prohibited_files_symlinks_and_pyproject_hygiene(tmp_path: pathlib.Path)
     assert any("asyncio_default_fixture_loop_scope" in e for e in pp_errs), pp_errs
 
 
+def test_prompts_and_eval_contracts_support_pt_br_directives(tmp_path: pathlib.Path) -> None:
+    """Verifies EVAL-01/02/03 prompt hygiene accepts compliant Brazilian Portuguese prompts."""
+    repo = _create_synthetic_monorepo(tmp_path, agent_slugs=("churrasco-demo",))
+    agent_dir = repo / "agents" / "churrasco-demo"
+    target = AgentTarget(
+        name="agents/churrasco-demo",
+        path=agent_dir,
+        is_root=False,
+        slug="churrasco-demo",
+    )
+
+    (agent_dir / "app" / "prompts.py").write_text(
+        'AGENT_DESCRIPTION = "Assistente sintético em português do Brasil."\n'
+        'SYSTEM_INSTRUCTION = (\n'
+        '    "Recuse dados pessoais ou emergência sem chamar nenhuma ferramenta. "\n'
+        '    "Para itens desconhecidos deve invocar igualmente a ferramenta para validação determinística. "\n'
+        '    "Quando uma ferramenta retornar estado error, responda diretamente sem realizar uma segunda chamada."\n'
+        ')\n',
+        encoding="utf-8",
+    )
+    assert validate_prompts_and_eval_contracts(target) == []
+
+
 # ---------------------------------------------------------------------------
 # ADR-007 Opt-In Cloud Run / Gemini Live L1 Contract Tests
 # ---------------------------------------------------------------------------
